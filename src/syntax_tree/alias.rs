@@ -1,126 +1,42 @@
 // use crate::command::arguments::DEBUG_MODE_GLOBAL;
 
-use super::nushell::validate_alias_with_nu_parser;
+use super::{nushell::validate_alias_with_nu_parser, quoting::remove_bash_quotes};
 use rayon::prelude::*;
 
-/// Unquote a string by removing the surrounding quotes.
-/// Bash standard:  
-/// <https://www.gnu.org/software/bash/manual/html_node/Quoting.html>
-///
-/// Examples:  
-/// unquote_string("foo")     -> foo  
-/// unquote_string("'foo'")   -> foo  
-/// unquote_string("\"foo\"") -> foo  
-/// unquote_string("foo'")    -> foo'  
-fn unquote_string(string: &str) -> String {
-    if string.len() < 2 {
-        return string.to_string();
-    }
-
-    let has_single_quotes = string.starts_with('\'') && string.ends_with('\'');
-    let has_double_quotes = string.starts_with('"') && string.ends_with('"');
-
-    if has_single_quotes || has_double_quotes {
-        string[1..string.len() - 1].to_string()
-    } else {
-        string.to_string()
-    }
-}
-
-/// Represents the possible errors that can occur when extracting an alias
-enum AliasError {
-    MissingCommandName,
-    MissingAliasName,
-    MissingArguments,
-    InvalidArgumentCount,
-    InvalidUtf8Text,
-}
-
-fn extract_alias_name(
-    cursor: &mut tree_sitter::TreeCursor,
-    source: &[u8],
-) -> Result<String, AliasError> {
-    match cursor.node().kind() {
-        // This happens in cases like this:
-        // alias ll='ls -l'
-        "word" => match cursor.node().utf8_text(source) {
-            Ok(alias_content) => {
-                Ok(alias_content.trim_end_matches('=').to_string())
-            }
-            Err(_) => Err(AliasError::InvalidUtf8Text),
-        },
-        // This happens in cases like this:
-        // alias "abc!"='echo String with special characters'
-        "string" => {
-            if !cursor.goto_first_child() {
-                return Err(AliasError::MissingAliasName);
-            }
-            if !cursor.goto_next_sibling() {
-                return Err(AliasError::MissingAliasName);
-            }
-
-            let string_node = cursor.node();
-
-            cursor.goto_parent();
-
-            if !cursor.goto_next_sibling() {
-                return Err(AliasError::MissingAliasName);
-            }
-
-            match string_node.utf8_text(source) {
-                Ok(alias_content) => Ok(alias_content.to_string()),
-                Err(_) => Err(AliasError::InvalidUtf8Text),
-            }
-        }
-        _ => Err(AliasError::MissingCommandName),
-    }
-}
-
-/// Extracts an alias from the given syntax tree node.
-/// Returns the alias name and content in a tuple.
-/// * `node` - The syntax tree node to extract the alias from.
+/// Extracts the aliases defined by an `alias` command, as name and content.
+/// * `node` - The syntax tree node to extract the aliases from.
 /// * `source` - The source code as a byte slice.
-fn extract_alias(
-    node: tree_sitter::Node,
-    source: &[u8],
-) -> Result<(String, String), AliasError> {
+fn extract_aliases(node: tree_sitter::Node, source: &[u8]) -> Vec<(String, String)> {
     let mut cursor = node.walk();
+    let mut words = node
+        .children(&mut cursor)
+        .filter_map(|child| child.utf8_text(source).ok());
 
-    if !cursor.goto_first_child() || cursor.node().kind() != "command_name" {
-        return Err(AliasError::MissingCommandName);
+    if words.next() != Some("alias") {
+        return Vec::new();
     }
 
-    let command_name = cursor.node().utf8_text(source).unwrap();
-    if command_name != "alias" {
-        return Err(AliasError::MissingAliasName);
+    let mut words = words.filter_map(remove_bash_quotes).peekable();
+    let mut aliases = Vec::new();
+
+    while let Some(word) = words.next() {
+        let Some((name, content)) = word.split_once('=') else {
+            continue;
+        };
+        // This happens in cases like this:
+        // alias la= 'ls -A'
+        let content = if content.is_empty() {
+            words.next_if(|next| !next.contains('='))
+        } else {
+            Some(content.to_string())
+        };
+
+        if let Some(content) = content {
+            aliases.push((name.to_string(), content));
+        }
     }
 
-    if !cursor.goto_next_sibling() {
-        return Err(AliasError::MissingArguments);
-    }
-
-    let node = cursor.node();
-
-    if node.child_count() > 3 {
-        return Err(AliasError::InvalidArgumentCount);
-    }
-
-    cursor.goto_first_child();
-
-    let alias_name = extract_alias_name(&mut cursor, source)?;
-
-    cursor.goto_next_sibling();
-
-    let alias_content = match cursor.node().utf8_text(source) {
-        Ok(alias_content) => alias_content,
-        Err(_) => return Err(AliasError::InvalidUtf8Text),
-    };
-
-    let unquoted_alias_content = unquote_string(alias_content);
-
-    // println!("alias_content: {}", alias_content);
-
-    Ok((alias_name, unquoted_alias_content))
+    aliases
 }
 
 #[derive(Debug, Clone)]
@@ -148,9 +64,7 @@ pub fn find_aliases(
         let node = cursor.node();
 
         if node.kind() == "command" {
-            if let Ok(alias) = extract_alias(node, source) {
-                let (name, content) = alias;
-
+            for (name, content) in extract_aliases(node, source) {
                 aliases.push(Alias {
                     name,
                     content,
@@ -196,15 +110,37 @@ pub fn find_aliases(
     aliases
 }
 
+#[cfg(test)]
 mod tests {
-    #[allow(unused)]
     use super::*;
+    use crate::syntax_tree::convert::parse_bash;
+
+    fn extract(code: &str) -> Vec<(String, String)> {
+        find_aliases(&mut parse_bash(code).walk(), code.as_bytes())
+            .into_iter()
+            .map(|alias| (alias.name, alias.content))
+            .collect()
+    }
 
     #[test]
-    fn test_unquote_string() {
-        assert_eq!(unquote_string("foo"), "foo");
-        assert_eq!(unquote_string("'foo'"), "foo");
-        assert_eq!(unquote_string("\"foo\""), "foo");
-        assert_eq!(unquote_string("foo'"), "foo'");
+    fn extracts_nested_quotes() {
+        assert_eq!(
+            extract(r#"alias glast="git log --pretty=format:"%h" HEAD^..HEAD""#),
+            [(
+                "glast".to_string(),
+                "git log --pretty=format:%h HEAD^..HEAD".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn extracts_every_definition_of_a_command() {
+        assert_eq!(
+            extract("alias a=ls \"..\"='cd ..'"),
+            [
+                ("a".to_string(), "ls".to_string()),
+                ("..".to_string(), "cd ..".to_string())
+            ]
+        );
     }
 }

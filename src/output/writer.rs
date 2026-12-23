@@ -6,7 +6,10 @@ use std::{
 
 use crate::{
     command::arguments::CliArgs, config::alias_ignore::AliasIgnoreResult,
-    syntax_tree::alias::Alias,
+    syntax_tree::{
+        alias::Alias,
+        convert::{convert_aliases, used_commands, Conversion},
+    },
 };
 
 pub fn process_and_write_aliases(
@@ -27,40 +30,38 @@ pub fn process_and_write_aliases(
     )
     .expect("Error writing to file");
 
-    let results: Vec<String> = aliases.par_iter().map(|alias| {
-        let command_ignores = &alias_ignore_result.command_ignores;
-        let should_ignore_alias_name = alias_ignore_result.alias_ignores.contains(&alias.name);
+    let results: Vec<String> = convert_aliases(&aliases)
+        .into_par_iter()
+        .map(|(alias, conversion)| {
+            let commands = used_commands(&alias.content);
+            let matching_cmd = alias_ignore_result
+                .command_ignores
+                .iter()
+                .find(|cmd| commands.contains(cmd));
 
-        let matching_cmd = command_ignores
-            .iter()
-            .find(|cmd| alias.content.contains(*cmd));
-
-        let should_ignore = should_ignore_alias_name || matching_cmd.is_some();
-
-        if alias.is_valid_nushell && !should_ignore {
-            format!("alias {} = {}", alias.name, alias.content)
-        } else if should_ignore && !args.no_comments {
-            if let Some(matching_cmd) = matching_cmd {
-                format!(
-                "# alias {} = {} # Ignored all alias using '{}' command via .aliasignore",
-                alias.name, alias.content, matching_cmd)
+            let failure_reason = if let Some(matching_cmd) = matching_cmd {
+                format!("Ignored all alias using '{matching_cmd}' command via .aliasignore")
+            } else if alias_ignore_result.alias_ignores.contains(&alias.name) {
+                "Ignored alias via .aliasignore".to_string()
             } else {
-                format!(
-                    "# alias {} = {} # Ignored alias via .aliasignore",
-                    alias.name, alias.content
-                )
+                match conversion {
+                    Conversion::Converted { statement, note } => {
+                        return match note {
+                            Some(note) if !args.no_comments => format!("{statement} # {note}"),
+                            _ => statement,
+                        };
+                    }
+                    Conversion::Failed(errors) => format!("Errors: {}", errors.join(", ")),
+                }
+            };
+
+            if args.no_comments {
+                return String::new();
             }
-        } else if !args.no_comments {
-            format!(
-                "# alias {} = {} # Errors: {}",
-                alias.name,
-                alias.content,
-                alias.error_messages.join(", ")
-            )
-        } else {
-            String::new() // Return an empty string if no output is needed
-        }
-    }).collect();
+            format!("# alias {} = {} # {}", alias.name, alias.content, failure_reason)
+                .replace('\n', "\n# ")
+        })
+        .collect();
 
     // Write the collected results
     for result in results {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, env, fs, path::PathBuf};
 
 use crate::command::arguments::DEBUG_MODE_GLOBAL;
 
@@ -10,17 +10,39 @@ pub struct AliasIgnoreResult {
     pub command_ignores: Vec<String>,
 }
 
-/// Parses the `.aliasignore` file and returns the result.
+fn ignore_file_directories() -> Vec<PathBuf> {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".config")));
+
+    [
+        Some(PathBuf::from(".")),
+        home,
+        config.map(|config| config.join("nushell")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Parses the first `.aliasignore` file found and returns the result.
 pub fn get_ignore_set() -> Option<AliasIgnoreResult> {
-    let ignore_file = std::fs::read_to_string(".aliasignore");
+    let ignore_file = ignore_file_directories()
+        .iter()
+        .find_map(|directory| fs::read_to_string(directory.join(".aliasignore")).ok());
     let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
 
     match ignore_file {
-        Ok(file_content) => {
+        Some(file_content) => {
             let mut alias_ignores = HashSet::new();
             let mut command_ignores = Vec::new();
 
-            for line in file_content.lines() {
+            for line in file_content.lines().map(str::trim) {
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+
                 let first_char = line.chars().next();
                 let alias_name = line.trim_start_matches('!').to_string();
 
@@ -49,6 +71,6 @@ pub fn get_ignore_set() -> Option<AliasIgnoreResult> {
                 command_ignores,
             })
         }
-        Err(_) => None,
+        None => None,
     }
 }

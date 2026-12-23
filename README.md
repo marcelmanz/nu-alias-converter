@@ -29,7 +29,7 @@ Nushell while retaining compatibility.
 
 ```bash
 # Cargo
-cargo install nu-alias-converter
+cargo install --locked nu-alias-converter
 
 # Nix (non-declarative)
 nix profile install github:marcelarie/nu-alias-converter
@@ -82,18 +82,42 @@ Now add this to your `config.nu` to source the generated aliases file (find the
 path with `nu.config-path`):
 
 ```nushell
-source bash_aliases.nu
+source bash-aliases.nu
 ```
 
 This will make the bash aliases available in the Nushell environment.
+
+### What gets generated
+
+Simple commands become native Nushell aliases. If Nushell has its own command
+with the same name but not the same flags, the external one is used.
+
+```nushell
+alias gs = git status -s
+alias la = ^ls -A
+```
+
+Anything that needs bash syntax (pipes, `&&`, `;`, `$(...)`, redirections or
+`VAR=value` prefixes) runs in bash, so `bash` must be in your `PATH`.
+
+```nushell
+def --wrapped gtv [...args] { ^bash -c 'git tag | sort -V "$@"' 'gtv' ...$args }
+```
+
+These run in a subshell, so a `cd` inside them does not change your current
+directory. Aliases that only change the shell, like `source file.sh`, are
+commented out.
+
+If an alias is defined more than once, only the last definition is kept.
 
 ### Ignoring Aliases
 
 Sometimes there are some aliases that you don't want to convert to Nushell,
 maybe because they are not valid or you don't want to use them in Nushell.
 
-You can ignore aliases by adding them to a `.aliasignore` file in the root of
-your home directory or in the nushell config directory.
+You can ignore aliases by adding them to a `.aliasignore` file. The first one
+found is used, looking in the current directory, your home directory and the
+Nushell config directory.
 
 The file should contain all the aliases that should be ignored, one per line:
 

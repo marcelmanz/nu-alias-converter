@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use nu_parser::parse;
 use nu_protocol::engine::{EngineState, StateWorkingSet};
 // use tree_sitter::Parser;
@@ -32,21 +34,28 @@ fn create_nu_engine_state() -> EngineState {
     engine_state
 }
 
+static ENGINE_STATE: LazyLock<EngineState> = LazyLock::new(create_nu_engine_state);
+
+pub fn is_nushell_command(name: &str) -> bool {
+    ENGINE_STATE.find_decl(name.as_bytes(), &[]).is_some()
+}
+
 pub struct AliasValidationResult {
     pub is_valid: bool,
     pub error_messages: Vec<String>,
 }
 
 pub fn validate_alias_with_nu_parser(name: &str, content: &str) -> AliasValidationResult {
-    let engine_state = create_nu_engine_state();
-    let mut working_set = StateWorkingSet::new(&engine_state);
+    validate_nushell_statement(name, &format!("alias {} = {}", name, content))
+}
 
-    let alias_command = format!("alias {} = {}", name, content);
-    let alias_bytes = alias_command.as_bytes();
+pub fn validate_nushell_statement(name: &str, statement: &str) -> AliasValidationResult {
+    let mut working_set = StateWorkingSet::new(&ENGINE_STATE);
+    let alias_bytes = statement.as_bytes();
 
     let _ = working_set.add_file("alias.nu".into(), &alias_bytes.to_vec());
 
-    parse(
+    let block = parse(
         &mut working_set,
         Some("alias.nu"),
         alias_bytes,
@@ -64,6 +73,11 @@ pub fn validate_alias_with_nu_parser(name: &str, content: &str) -> AliasValidati
         AliasValidationResult {
             is_valid: false,
             error_messages,
+        }
+    } else if block.pipelines.len() != 1 || block.pipelines[0].len() != 1 {
+        AliasValidationResult {
+            is_valid: false,
+            error_messages: vec!["Only a single command can be aliased.".to_string()],
         }
     } else {
         AliasValidationResult {

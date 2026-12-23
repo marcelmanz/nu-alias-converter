@@ -1,7 +1,9 @@
 pub mod alias;
+pub mod convert;
 pub mod nushell;
 pub mod printer;
 pub mod process_file;
+pub mod quoting;
 pub mod traverser;
 
 #[allow(unused)]

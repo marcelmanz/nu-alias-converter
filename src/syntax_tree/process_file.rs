@@ -57,9 +57,6 @@ fn validate_file_path(file_path: &PathBuf) -> bool {
 pub fn process_file(parser: Rc<RefCell<Parser>>, file_path: PathBuf) -> Vec<Alias> {
     let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
 
-    if !validate_file_path(&file_path) {
-        return Vec::new();
-    }
     if should_debug {
         println!("Processing valid file: {}", file_path.display().to_string());
     }
@@ -95,11 +92,13 @@ pub fn process_dir(parser: Rc<RefCell<Parser>>, dir_path: PathBuf) -> Vec<Alias>
 
     let mut all_aliases = Vec::new();
 
-    for file in files {
-        let file = file.expect("Error reading file");
-        let path = file.path();
+    let mut paths: Vec<PathBuf> = files
+        .map(|file| file.expect("Error reading file").path())
+        .collect();
+    paths.sort();
 
-        if path.is_file() {
+    for path in paths {
+        if path.is_file() && validate_file_path(&path) {
             let aliases = process_file(parser.clone(), path);
             all_aliases.extend(aliases);
         }
