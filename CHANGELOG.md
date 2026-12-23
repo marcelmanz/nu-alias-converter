@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [unreleased]
+
+### Features
+
+- Find nested aliases and follow sourced files
+
 ## [0.2.0] - 2026-12-23
 
 ### Features
