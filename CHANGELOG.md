@@ -2,26 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.2.0] - 2026-12-24
+## [0.2.0] - 2026-12-23
 
 ### Features
 
-- Aliases with pipes, `&&`, `;`, substitutions, redirections or variable
-  prefixes now work by running in bash instead of being commented out.
-- Support Nushell 0.117, building now requires Rust 1.97.
-- Use the external command when the Nushell one lacks the flags of an alias.
-- Look for `.aliasignore` in the home and Nushell config directories too.
-
-### Bug Fixes
-
-- Aliases with several commands no longer stop the generated file from loading
-  or run their commands when it is sourced.
-- Aliases with nested or escaped quotes are no longer dropped or left escaped.
-- `$HOME`, `$USER` and `$PWD` are expanded instead of passed literally.
-- Aliases that use an alias defined later in the file now resolve to it.
-- `!command` in `.aliasignore` matches whole commands, so `!ls` no longer
-  ignores `git ls-files`.
-- Files given explicitly are converted whatever their name is.
+- Support Nushell 0.117 and fix alias conversion bugs
 
 ## [0.1.6] - 2025-08-24
 
