@@ -2,11 +2,12 @@
 
 use super::{nushell::validate_alias_with_nu_parser, quoting::remove_bash_quotes};
 use rayon::prelude::*;
+use tree_sitter::Node;
 
 /// Extracts the aliases defined by an `alias` command, as name and content.
 /// * `node` - The syntax tree node to extract the aliases from.
 /// * `source` - The source code as a byte slice.
-fn extract_aliases(node: tree_sitter::Node, source: &[u8]) -> Vec<(String, String)> {
+fn extract_aliases(node: Node, source: &[u8]) -> Vec<(String, String)> {
     let mut cursor = node.walk();
     let mut words = node
         .children(&mut cursor)
@@ -47,44 +48,107 @@ pub struct Alias {
     pub error_messages:   Vec<String>,
 }
 
-/// Find aliases in the given syntax tree.
-/// Uses rayon for parallel processing.
-pub fn find_aliases(
-    cursor: &mut tree_sitter::TreeCursor,
-    source: &[u8],
-) -> Vec<Alias> {
-    let mut aliases = Vec::new();
-    // let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
+#[derive(Debug, PartialEq)]
+pub enum DefinitionKind {
+    Alias { name: String, content: String },
+    Unalias(Vec<String>),
+    UnaliasAll,
+    Source(String),
+}
 
-    if !cursor.goto_first_child() {
-        return aliases;
+#[derive(Debug, PartialEq)]
+pub struct Definition {
+    pub kind:        DefinitionKind,
+    pub in_function: bool,
+}
+
+fn always_runs(node: Node) -> bool {
+    let mut current = node;
+
+    while let Some(parent) = current.parent() {
+        match parent.kind() {
+            "program" => return true,
+            "redirected_statement" => {}
+            "list" if parent.child(0) == Some(current) => {}
+            _ => return false,
+        }
+        current = parent;
     }
 
-    loop {
-        let node = cursor.node();
+    false
+}
 
-        if node.kind() == "command" {
-            for (name, content) in extract_aliases(node, source) {
-                aliases.push(Alias {
-                    name,
-                    content,
-                    is_valid_nushell: false, // validation will be done in parallel later
-                    error_messages: Vec::new(),
-                });
+fn extract_unalias(node: Node, source: &[u8]) -> DefinitionKind {
+    let mut cursor = node.walk();
+    let names: Vec<String> = node
+        .children(&mut cursor)
+        .skip(1)
+        .filter_map(|child| child.utf8_text(source).ok())
+        .filter_map(remove_bash_quotes)
+        .collect();
+
+    if names.iter().any(|name| name == "-a") {
+        DefinitionKind::UnaliasAll
+    } else {
+        DefinitionKind::Unalias(names)
+    }
+}
+
+pub fn find_definitions(node: Node, source: &[u8]) -> Vec<Definition> {
+    let mut definitions = Vec::new();
+    collect_definitions(node, source, false, &mut definitions);
+    definitions
+}
+
+fn runs_in_subshell(kind: &str) -> bool {
+    matches!(
+        kind,
+        "subshell" | "command_substitution" | "process_substitution" | "pipeline"
+    )
+}
+
+fn collect_definitions(
+    node: Node,
+    source: &[u8],
+    in_function: bool,
+    definitions: &mut Vec<Definition>,
+) {
+    let mut add = |kind| definitions.push(Definition { kind, in_function });
+
+    match node.kind() {
+        "command" => {
+            let command_name = node
+                .child_by_field_name("name")
+                .and_then(|name| name.utf8_text(source).ok());
+
+            match command_name {
+                Some("alias") => extract_aliases(node, source)
+                    .into_iter()
+                    .for_each(|(name, content)| add(DefinitionKind::Alias { name, content })),
+                Some("unalias") if always_runs(node) => add(extract_unalias(node, source)),
+                Some("source" | ".") => {
+                    let path = node
+                        .child_by_field_name("argument")
+                        .and_then(|argument| argument.utf8_text(source).ok());
+                    if let Some(path) = path {
+                        add(DefinitionKind::Source(path.to_string()));
+                    }
+                }
+                _ => {}
             }
-        } // TODO: Implement alias detection inside functions
-          // else if node.kind() == "function_definition" {
-          //     if cursor.goto_first_child() {
-          //         aliases.extend(find_aliases(cursor, source));
-          //         cursor.goto_parent();
-          //     }
-          // }
-
-        if !cursor.goto_next_sibling() {
-            break;
+        }
+        kind if runs_in_subshell(kind) => {}
+        kind => {
+            let in_function = in_function || kind == "function_definition";
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                collect_definitions(child, source, in_function, definitions);
+            }
         }
     }
+}
 
+pub fn validate_aliases(aliases: &mut [Alias]) {
     // Parallel validation of aliases
     aliases.par_iter_mut().for_each(|alias| {
         let validate_result =
@@ -106,8 +170,6 @@ pub fn find_aliases(
         alias.is_valid_nushell = validate_result.is_valid;
         alias.error_messages = validate_result.error_messages;
     });
-
-    aliases
 }
 
 #[cfg(test)]
@@ -116,9 +178,12 @@ mod tests {
     use crate::syntax_tree::convert::parse_bash;
 
     fn extract(code: &str) -> Vec<(String, String)> {
-        find_aliases(&mut parse_bash(code).walk(), code.as_bytes())
+        find_definitions(parse_bash(code).root_node(), code.as_bytes())
             .into_iter()
-            .map(|alias| (alias.name, alias.content))
+            .filter_map(|definition| match definition.kind {
+                DefinitionKind::Alias { name, content } => Some((name, content)),
+                _ => None,
+            })
             .collect()
     }
 
@@ -141,6 +206,30 @@ mod tests {
                 ("a".to_string(), "ls".to_string()),
                 ("..".to_string(), "cd ..".to_string())
             ]
+        );
+    }
+
+    #[test]
+    fn extracts_nested_aliases_in_order() {
+        let code = "
+            alias a=1
+            if true; then alias b=2; else alias c=3; fi
+            [ -f x ] && alias d=4
+            for i in 1; do { alias e=5; }; done
+            case x in y) alias f=6 ;; esac
+            fn() { alias g=7; }
+            alias h=8
+        ";
+        let names: Vec<String> = extract(code).into_iter().map(|(name, _)| name).collect();
+
+        assert_eq!(names, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+    }
+
+    #[test]
+    fn skips_aliases_defined_in_subshells() {
+        assert_eq!(
+            extract("(alias a=1); echo $(alias b=2); alias c=3 | cat"),
+            []
         );
     }
 }

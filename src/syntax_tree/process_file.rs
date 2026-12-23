@@ -1,11 +1,13 @@
 use crate::command::arguments::DEBUG_MODE_GLOBAL;
-use crate::syntax_tree::alias::Alias;
+use crate::syntax_tree::alias::{find_definitions, validate_aliases, Alias, DefinitionKind};
+use crate::syntax_tree::quoting::remove_bash_quotes;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::{fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 use tree_sitter::Parser;
-
-use super::find_aliases;
 
 // Validate the file path
 // * `file_path` - The path to the file to be validated
@@ -47,7 +49,99 @@ fn validate_file_path(file_path: &PathBuf) -> bool {
     valid_full_path || valid_extension || valid_name
 }
 
-/// Processes a single file to extract aliases.
+fn resolve_source_path(argument: &str, sourcing_file: &Path) -> Option<PathBuf> {
+    let home = || env::var_os("HOME").map(PathBuf::from);
+
+    if let Some(path) = argument.strip_prefix("~/") {
+        return Some(home()?.join(remove_bash_quotes(path)?));
+    }
+
+    let path = remove_bash_quotes(argument)?;
+    let home_relative = path
+        .strip_prefix("$HOME/")
+        .or_else(|| path.strip_prefix("${HOME}/"));
+
+    if home_relative.unwrap_or(&path).contains(['$', '`']) || argument.starts_with(['<', '>']) {
+        return None;
+    }
+
+    match home_relative {
+        Some(path) => Some(home()?.join(path)),
+        None => Some(sourcing_file.parent()?.join(path)),
+    }
+}
+
+fn collect_aliases(
+    parser: &Rc<RefCell<Parser>>,
+    file_path: &Path,
+    in_function: bool,
+    files_being_read: &mut Vec<PathBuf>,
+    aliases: &mut Vec<Alias>,
+) {
+    let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
+
+    let read_result = fs::canonicalize(file_path)
+        .and_then(|canonical_path| Ok((fs::read_to_string(file_path)?, canonical_path)));
+    let (code, canonical_path) = match read_result {
+        Ok(result) => result,
+        Err(e) => {
+            if should_debug {
+                eprintln!("ERROR_READING({}): {:?}", file_path.display(), e);
+            }
+            return;
+        }
+    };
+
+    if files_being_read.contains(&canonical_path) {
+        return;
+    }
+    if should_debug {
+        println!("Processing valid file: {}", file_path.display());
+    }
+    files_being_read.push(canonical_path);
+
+    let tree = parser
+        .borrow_mut()
+        .parse(&code, None)
+        .expect("Error parsing code");
+
+    for definition in find_definitions(tree.root_node(), code.as_bytes()) {
+        let in_function = in_function || definition.in_function;
+
+        match definition.kind {
+            DefinitionKind::Alias { name, content } => {
+                let is_defined = aliases.iter().any(|alias| alias.name == name);
+                if !(in_function && is_defined) {
+                    aliases.push(Alias {
+                        name,
+                        content,
+                        is_valid_nushell: false, // validation will be done in parallel later
+                        error_messages: Vec::new(),
+                    });
+                }
+            }
+            DefinitionKind::Unalias(names) => {
+                aliases.retain(|alias| !names.contains(&alias.name));
+            }
+            DefinitionKind::UnaliasAll => aliases.clear(),
+            DefinitionKind::Source(argument) => {
+                match resolve_source_path(&argument, file_path).filter(|path| path.is_file()) {
+                    Some(path) => {
+                        collect_aliases(parser, &path, in_function, files_being_read, aliases);
+                    }
+                    None if should_debug => {
+                        println!("SKIPPED_SOURCE({}): {}", file_path.display(), argument);
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    files_being_read.pop();
+}
+
+/// Processes a single file, and the files it sources, to extract aliases.
 ///
 /// * `parser` - A reference-counted, refcell-wrapped Parser instance.
 /// * `file_path` - The path to the file to be processed.
@@ -55,29 +149,10 @@ fn validate_file_path(file_path: &PathBuf) -> bool {
 /// # Returns
 /// A vector of `Alias` instances extracted from the file.
 pub fn process_file(parser: Rc<RefCell<Parser>>, file_path: PathBuf) -> Vec<Alias> {
-    let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
-
-    if should_debug {
-        println!("Processing valid file: {}", file_path.display().to_string());
-    }
-    match fs::read_to_string(&file_path) {
-        Ok(code) => {
-            let mut parser = parser.borrow_mut();
-            let tree = parser.parse(&code, None).expect("Error parsing code");
-            let mut cursor = tree.walk();
-            find_aliases(&mut cursor, code.as_bytes())
-        }
-        Err(e) => {
-            if should_debug {
-                eprintln!(
-                    "ERROR_READING({}): {:?}",
-                    file_path.display().to_string(),
-                    e
-                );
-            }
-            Vec::new()
-        }
-    }
+    let mut aliases = Vec::new();
+    collect_aliases(&parser, &file_path, false, &mut Vec::new(), &mut aliases);
+    validate_aliases(&mut aliases);
+    aliases
 }
 
 /// Processes all files in a directory to extract aliases.
@@ -140,7 +215,8 @@ mod tests {
         fn extracts_aliases_from_file() {
             let file_path = PathBuf::from("./src/test/examples/.bash_aliases");
             let aliases = process_path(file_path);
-            assert_eq!(aliases.len(), 7);
+            assert_eq!(aliases.len(), 8);
+            assert_eq!(aliases[7].name, "greet");
             assert_eq!(aliases[1].name, "ll");
             assert_eq!(aliases[1].content, "ls -l");
             assert_eq!(aliases[2].name, "abc!");
@@ -181,6 +257,40 @@ mod tests {
             
             let la_alias = aliases.iter().find(|a| a.name == "la").unwrap();
             assert_eq!(la_alias.content, "ls -A");
+        }
+
+        #[test]
+        fn follows_sourced_files() {
+            let aliases = process_path(PathBuf::from("./src/test/examples/nested/main.sh"));
+            let definitions: Vec<(&str, &str)> = aliases
+                .iter()
+                .map(|alias| (alias.name.as_str(), alias.content.as_str()))
+                .collect();
+
+            assert_eq!(
+                definitions,
+                [
+                    ("kept", "echo top level"),
+                    ("sourced", "echo sourced"),
+                    ("from_function", "echo function"),
+                    ("last", "echo last"),
+                ]
+            );
+        }
+
+        #[test]
+        fn resolves_static_source_paths() {
+            let home = PathBuf::from(env::var_os("HOME").unwrap());
+            let resolve = |argument| resolve_source_path(argument, Path::new("/dir/file.sh"));
+
+            assert_eq!(resolve("~/a.sh"), Some(home.join("a.sh")));
+            assert_eq!(resolve("\"$HOME\"/a.sh"), Some(home.join("a.sh")));
+            assert_eq!(resolve("\"${HOME}/a.sh\""), Some(home.join("a.sh")));
+            assert_eq!(resolve("./a.sh"), Some(PathBuf::from("/dir/./a.sh")));
+            assert_eq!(resolve("/a.sh"), Some(PathBuf::from("/a.sh")));
+            assert_eq!(resolve("$HOMEBREW/a.sh"), None);
+            assert_eq!(resolve("$(which a.sh)"), None);
+            assert_eq!(resolve("<(a completion)"), None);
         }
 
         #[test]

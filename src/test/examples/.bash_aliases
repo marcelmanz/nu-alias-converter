@@ -12,7 +12,6 @@ alias invalid_nushell_alias='echo $HOME'                  # Should error with nu
 alias node15="source /usr/share/nvm/init-nvm.sh"          # Should error
 # alias zkn="cd ~/notes; ~/scripts/zk-new"                # TODO: This is a valid alias but it is not being parsed correctly yet
 
-# Cases like this are not handled yet by the Parser
 my_function() {
     alias greet='echo Hello, World!'
 }

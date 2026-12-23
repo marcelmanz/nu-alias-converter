@@ -110,6 +110,13 @@ commented out.
 
 If an alias is defined more than once, only the last definition is kept.
 
+Aliases inside conditionals and functions are included too. Conditions are not
+evaluated, so every branch counts.
+
+Files loaded with `source` or `.` are followed when their path is fixed, like
+`~/.bash_aliases` or `$HOME/.bash_aliases`. Use `--debug` to see the skipped
+ones.
+
 ### Ignoring Aliases
 
 Sometimes there are some aliases that you don't want to convert to Nushell,
