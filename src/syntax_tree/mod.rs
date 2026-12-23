@@ -1,5 +1,7 @@
 pub mod alias;
 pub mod convert;
+pub mod dialect;
+pub mod fish;
 pub mod nushell;
 pub mod printer;
 pub mod process_file;

@@ -1,13 +1,10 @@
 use crate::command::arguments::DEBUG_MODE_GLOBAL;
 use crate::syntax_tree::alias::{find_definitions, validate_aliases, Alias, DefinitionKind};
-use crate::syntax_tree::quoting::remove_bash_quotes;
-use std::cell::RefCell;
-use std::rc::Rc;
+use crate::syntax_tree::dialect::Dialect;
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-use tree_sitter::Parser;
 
 // Validate the file path
 // * `file_path` - The path to the file to be validated
@@ -16,7 +13,7 @@ use tree_sitter::Parser;
 fn validate_file_path(file_path: &PathBuf) -> bool {
     let valid_extension = file_path
         .extension()
-        .map(|ext| ext == "sh" || ext == "bash" || ext == "zsh")
+        .map(|ext| ext == "sh" || ext == "bash" || ext == "zsh" || ext == "fish")
         .unwrap_or(false);
 
     let full_path = file_path.to_string_lossy();
@@ -33,7 +30,7 @@ fn validate_file_path(file_path: &PathBuf) -> bool {
         .map(|name| {
             let name = name.to_string_lossy();
 
-            if name.starts_with(".bash_history") {
+            if name.starts_with(".bash_history") || name.starts_with(".zsh_history") {
                 return false;
             }
 
@@ -49,14 +46,14 @@ fn validate_file_path(file_path: &PathBuf) -> bool {
     valid_full_path || valid_extension || valid_name
 }
 
-fn resolve_source_path(argument: &str, sourcing_file: &Path) -> Option<PathBuf> {
+fn resolve_source_path(argument: &str, sourcing_file: &Path, dialect: Dialect) -> Option<PathBuf> {
     let home = || env::var_os("HOME").map(PathBuf::from);
 
     if let Some(path) = argument.strip_prefix("~/") {
-        return Some(home()?.join(remove_bash_quotes(path)?));
+        return Some(home()?.join(dialect.remove_quotes(path)?));
     }
 
-    let path = remove_bash_quotes(argument)?;
+    let path = dialect.remove_quotes(argument)?;
     let home_relative = path
         .strip_prefix("$HOME/")
         .or_else(|| path.strip_prefix("${HOME}/"));
@@ -72,8 +69,8 @@ fn resolve_source_path(argument: &str, sourcing_file: &Path) -> Option<PathBuf> 
 }
 
 fn collect_aliases(
-    parser: &Rc<RefCell<Parser>>,
     file_path: &Path,
+    sourcing_dialect: Option<Dialect>,
     in_function: bool,
     files_being_read: &mut Vec<PathBuf>,
     aliases: &mut Vec<Alias>,
@@ -100,34 +97,56 @@ fn collect_aliases(
     }
     files_being_read.push(canonical_path);
 
-    let tree = parser
-        .borrow_mut()
-        .parse(&code, None)
-        .expect("Error parsing code");
+    let dialect = sourcing_dialect.unwrap_or_else(|| Dialect::detect(file_path, &code));
+    let tree = dialect.parse(&code);
 
-    for definition in find_definitions(tree.root_node(), code.as_bytes()) {
+    for definition in find_definitions(tree.root_node(), code.as_bytes(), dialect) {
         let in_function = in_function || definition.in_function;
 
         match definition.kind {
             DefinitionKind::Alias { name, content } => {
-                let is_defined = aliases.iter().any(|alias| alias.name == name);
+                let is_defined = aliases
+                    .iter()
+                    .any(|alias| alias.name == name && alias.unsupported.is_none());
                 if !(in_function && is_defined) {
                     aliases.push(Alias {
                         name,
                         content,
                         is_valid_nushell: false, // validation will be done in parallel later
                         error_messages: Vec::new(),
+                        dialect,
+                        unsupported: None,
                     });
                 }
             }
+            DefinitionKind::Unsupported {
+                name,
+                content,
+                reason,
+            } => aliases.push(Alias {
+                name,
+                content,
+                is_valid_nushell: false,
+                error_messages: Vec::new(),
+                dialect,
+                unsupported: Some(reason),
+            }),
             DefinitionKind::Unalias(names) => {
                 aliases.retain(|alias| !names.contains(&alias.name));
             }
             DefinitionKind::UnaliasAll => aliases.clear(),
             DefinitionKind::Source(argument) => {
-                match resolve_source_path(&argument, file_path).filter(|path| path.is_file()) {
+                let path = resolve_source_path(&argument, file_path, dialect)
+                    .filter(|path| path.is_file());
+                match path {
                     Some(path) => {
-                        collect_aliases(parser, &path, in_function, files_being_read, aliases);
+                        collect_aliases(
+                            &path,
+                            Some(dialect),
+                            in_function,
+                            files_being_read,
+                            aliases,
+                        );
                     }
                     None if should_debug => {
                         println!("SKIPPED_SOURCE({}): {}", file_path.display(), argument);
@@ -143,26 +162,24 @@ fn collect_aliases(
 
 /// Processes a single file, and the files it sources, to extract aliases.
 ///
-/// * `parser` - A reference-counted, refcell-wrapped Parser instance.
 /// * `file_path` - The path to the file to be processed.
 ///
 /// # Returns
 /// A vector of `Alias` instances extracted from the file.
-pub fn process_file(parser: Rc<RefCell<Parser>>, file_path: PathBuf) -> Vec<Alias> {
+pub fn process_file(file_path: PathBuf) -> Vec<Alias> {
     let mut aliases = Vec::new();
-    collect_aliases(&parser, &file_path, false, &mut Vec::new(), &mut aliases);
+    collect_aliases(&file_path, None, false, &mut Vec::new(), &mut aliases);
     validate_aliases(&mut aliases);
     aliases
 }
 
 /// Processes all files in a directory to extract aliases.
 ///
-/// * `parser` - A reference-counted, refcell-wrapped Parser instance.
 /// * `dir_path` - The path to the directory to be processed.
 ///
 /// # Returns
 /// A vector of `Alias` instances extracted from all files in the directory.
-pub fn process_dir(parser: Rc<RefCell<Parser>>, dir_path: PathBuf) -> Vec<Alias> {
+pub fn process_dir(dir_path: PathBuf) -> Vec<Alias> {
     let files = fs::read_dir(dir_path).expect("Error reading directory");
 
     let mut all_aliases = Vec::new();
@@ -174,7 +191,7 @@ pub fn process_dir(parser: Rc<RefCell<Parser>>, dir_path: PathBuf) -> Vec<Alias>
 
     for path in paths {
         if path.is_file() && validate_file_path(&path) {
-            let aliases = process_file(parser.clone(), path);
+            let aliases = process_file(path);
             all_aliases.extend(aliases);
         }
     }
@@ -189,19 +206,10 @@ pub fn process_dir(parser: Rc<RefCell<Parser>>, dir_path: PathBuf) -> Vec<Alias>
 /// # Returns
 /// A vector of `Alias` instances extracted from the file or directory.
 pub fn process_path(file_path: PathBuf) -> Vec<Alias> {
-    let mut parser = Parser::new();
-    let language = tree_sitter_bash::LANGUAGE;
-
-    parser
-        .set_language(&language.into())
-        .expect("Error loading Bash language");
-
-    let parser = Rc::new(RefCell::new(parser));
-
     if file_path.is_dir() {
-        process_dir(parser, file_path)
+        process_dir(file_path)
     } else {
-        process_file(parser, file_path)
+        process_file(file_path)
     }
 }
 
@@ -210,6 +218,7 @@ pub fn process_path(file_path: PathBuf) -> Vec<Alias> {
 mod tests {
     mod should_pass {
         use super::super::*;
+        use crate::syntax_tree::convert::{convert_aliases, Conversion};
 
         #[test]
         fn extracts_aliases_from_file() {
@@ -279,9 +288,31 @@ mod tests {
         }
 
         #[test]
+        fn sourced_files_use_the_dialect_of_the_sourcing_file() {
+            let aliases = process_path(PathBuf::from("./src/test/examples/config.fish"));
+            let sourced = aliases.iter().find(|alias| alias.name == "ll").unwrap();
+
+            assert_eq!(sourced.dialect, Dialect::Fish);
+            assert!(aliases.iter().any(|alias| alias.name == "gco"));
+        }
+
+        #[test]
+        fn zsh_suffix_aliases_do_not_hide_regular_ones() {
+            let aliases = process_path(PathBuf::from("./src/test/examples/.zshrc"));
+            let conversions = convert_aliases(&aliases);
+            let md: Vec<bool> = conversions
+                .iter()
+                .filter(|(alias, _)| alias.name == "md")
+                .map(|(_, conversion)| matches!(conversion, Conversion::Converted { .. }))
+                .collect();
+
+            assert_eq!(md, [false, true]);
+        }
+
+        #[test]
         fn resolves_static_source_paths() {
             let home = PathBuf::from(env::var_os("HOME").unwrap());
-            let resolve = |argument| resolve_source_path(argument, Path::new("/dir/file.sh"));
+            let resolve = |argument| resolve_source_path(argument, Path::new("/dir/file.sh"), Dialect::Bash);
 
             assert_eq!(resolve("~/a.sh"), Some(home.join("a.sh")));
             assert_eq!(resolve("\"$HOME\"/a.sh"), Some(home.join("a.sh")));

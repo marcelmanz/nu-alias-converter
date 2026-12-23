@@ -152,16 +152,28 @@ This will also ignore all the aliases that use `ls` and `htop`.
 
 ## Shell support
 
-| Shell  | Status                                                                | Aliases |
-| ------ | --------------------------------------------------------------------- | ------- |
-| `sh`   | <span style="font-weight: bold; color: #90EE90;">Supported</span>     | ✓       |
-| `bash` | <span style="font-weight: bold; color: #90EE90;">Supported</span>     | ✓       |
-| `zsh`  | <span style="font-weight: bold; color: #ADD8E6;">Not tested</span>    | ~       |
-| `fish` | <span style="font-weight: bold; color: #FFCCCB;">Not supported</span> | ✗       |
+| Shell  | Status    | Aliases |
+| ------ | --------- | ------- |
+| `sh`   | Supported | ✓       |
+| `bash` | Supported | ✓       |
+| `zsh`  | Supported | ~       |
+| `fish` | Supported | ~       |
 
 - ✓ : Fully supported
 - ~ : Should work but some limitations may apply
-- ✗ : Not supported
+
+The shell is detected from the file extension, the file name or the `#!` line,
+and defaults to bash. Sourced files are read as the shell that sources them.
+
+Aliases that need shell syntax run in the shell they were written for, so it
+must be in your `PATH`. Your shell configuration is not loaded.
+
+Global (`-g`) and suffix (`-s`) aliases from zsh have no Nushell equivalent, so
+they are commented out.
+
+In fish, `abbr` is converted like `alias`. Abbreviations with `--regex`,
+`--function`, `--command`, `--set-cursor` or `--position anywhere` are commented
+out.
 
 ## How?
 

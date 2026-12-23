@@ -54,6 +54,41 @@ pub fn remove_bash_quotes(word: &str) -> Option<String> {
     (!in_double_quotes).then_some(output)
 }
 
+/// Removes the quoting of a fish word, leaving expansions untouched.
+/// <https://fishshell.com/docs/current/language.html#quotes>
+///
+/// Returns `None` when a quote is never closed or an escape has no literal form.
+pub fn remove_fish_quotes(word: &str) -> Option<String> {
+    let mut output = String::new();
+    let mut chars = word.chars().peekable();
+    let mut open_quote = None;
+
+    while let Some(character) = chars.next() {
+        match (character, open_quote) {
+            ('\'' | '"', None) => open_quote = Some(character),
+            (quote, Some(open)) if quote == open => open_quote = None,
+            ('\\', Some(quote)) => match chars.next()? {
+                '\n' if quote == '"' => {}
+                escaped if escaped == quote || escaped == '\\' => output.push(escaped),
+                '$' if quote == '"' => output.push('$'),
+                other => output.extend(['\\', other]),
+            },
+            ('\\', None) => match chars.next()? {
+                '\n' => {}
+                escaped if escaped.is_ascii_alphanumeric() => return None,
+                escaped => output.push(escaped),
+            },
+            ('$', Some('"')) if chars.peek() == Some(&'(') => {
+                output.push('$');
+                copy_substitution(&mut chars, &mut output);
+            }
+            _ => output.push(character),
+        }
+    }
+
+    open_quote.is_none().then_some(output)
+}
+
 /// <https://www.nushell.sh/book/working_with_strings.html>
 pub fn quote_for_nushell(text: &str) -> String {
     if !text.contains('\'') {
@@ -88,6 +123,22 @@ mod tests {
     fn rejects_unclosed_quotes() {
         assert_eq!(remove_bash_quotes("foo'"), None);
         assert_eq!(remove_bash_quotes("\"foo"), None);
+    }
+
+    #[test]
+    fn removes_fish_quotes() {
+        let cases = [
+            (r"'it\'s \\ \n $a'", Some(r"it's \ \n $a")),
+            (r#""a \$b \"c\" \'d\'""#, Some(r#"a $b "c" \'d\'"#)),
+            (r#""a $(b "c d") e""#, Some(r#"a $(b "c d") e"#)),
+            (r"a\ b='c d'", Some("a b=c d")),
+            (r"a\n", None),
+            ("'a", None),
+        ];
+
+        for (word, expected) in cases {
+            assert_eq!(remove_fish_quotes(word).as_deref(), expected, "{word}");
+        }
     }
 
     #[test]

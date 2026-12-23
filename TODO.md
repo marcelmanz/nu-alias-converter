@@ -28,24 +28,25 @@
   - [x] Write once
   - [x] Use Nushell `env.nu`
 - [x] Handle multiple files in a directory
-- [ ] Handle non-Bash script files (zsh, fish)
-  - [ ] Add a dialect type with bash, zsh and fish
-    - [ ] Detect it from extension, file name, then shebang
-    - [ ] Store it in each alias
-    - [ ] Only expand aliases into others of the same dialect
-  - [ ] Support zsh
-    - [ ] Keep regular aliases and comment out global and suffix ones
-    - [ ] Run bodies that need a shell in zsh
-    - [ ] Add a zshrc fixture
-  - [ ] Support fish
-    - [ ] Check that the fish grammar builds with the current tree-sitter
-    - [ ] Extract alias in its space, equals and save forms
-    - [ ] Extract simple abbr definitions and comment out the rest
-    - [ ] Remove fish quotes
-    - [ ] Run bodies that need a shell in fish
-    - [ ] Accept fish files in directory mode
-    - [ ] Add a config.fish fixture
-  - [ ] Update the shell support table in the README
+- [x] Handle non-Bash script files (zsh, fish)
+  - [x] Add a dialect type with bash, zsh and fish
+    - [x] Detect it from extension, file name, then shebang
+    - [x] Read sourced files as the shell that sources them
+    - [x] Store it in each alias
+    - [x] Only expand aliases into others of the same dialect
+  - [x] Support zsh
+    - [x] Keep regular aliases and comment out global and suffix ones
+    - [x] Run bodies that need a shell in zsh
+    - [x] Add a zshrc fixture
+  - [x] Support fish
+    - [x] Check that the fish grammar builds with the current tree-sitter
+    - [x] Extract alias in its space, equals and save forms
+    - [x] Extract simple abbr definitions and comment out the rest
+    - [x] Remove fish quotes
+    - [x] Run bodies that need a shell in fish
+    - [x] Accept fish files in directory mode
+    - [x] Add a config.fish fixture
+  - [x] Update the shell support table in the README
 - [x] Add `.alias_ignore` file to skip certain aliases during conversion
   - [x] Ignore aliases by name
   - [x] Ignore aliases by command

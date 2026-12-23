@@ -59,7 +59,8 @@ aliases, not which ones it defines, and interactive bash always has it on.
 First match wins: file extension, known file name (`.zshrc`, `config.fish`),
 shebang, then bash as the default.
 
-A sourced file is detected on its own.
+A sourced file is read as the shell that sources it. For example, fish reads a
+`~/.bash_aliases` loaded from `config.fish` as fish code.
 
 ### zsh
 
@@ -72,7 +73,10 @@ The bash grammar is kept. Only the `alias` options differ:
 | `-s` | Commented out, Nushell has no suffix aliases |
 
 Bodies that need a shell run with `zsh -fc '...' name ...$args`, since zsh-only
-syntax fails in bash. A body the bash grammar rejects is still commented out.
+syntax fails in bash.
+
+A zsh or fish body that the grammar rejects is still run in its own shell, since
+the grammars miss valid syntax such as `HEAD^` in fish.
 
 ### fish
 
@@ -160,6 +164,4 @@ should not change unless the step is meant to change it.
   file's directory is an assumption that fits config files better.
 - fish `abbr` is treated as an alias. `--function`, `--regex` and
   `--position anywhere` have no equivalent and are commented out.
-- `tree-sitter-fish` depends on `tree-sitter` directly, so a version conflict is
-  possible. The fallback is a small hand-written parser for `alias` lines.
 - fish `function` definitions are out of scope.

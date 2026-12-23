@@ -1,39 +1,43 @@
 use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::{Node, Tree};
 
 use super::{
     alias::Alias,
+    dialect::Dialect,
     nushell::{is_nushell_command, validate_nushell_statement},
-    quoting::{quote_for_nushell, remove_bash_quotes},
+    quoting::quote_for_nushell,
 };
 
-const SUBSHELL_CD_NOTE: &str = "Runs in bash, directory changes do not persist";
-
-const SHELL_STATE_COMMANDS: [&str; 12] = [
-    ".", "alias", "cd", "export", "popd", "pushd", "set", "shopt", "source", "unalias", "unset",
+const SHELL_STATE_COMMANDS: [&str; 13] = [
+    ".",
+    "alias",
+    "cd",
+    "export",
+    "functions",
+    "popd",
+    "pushd",
+    "set",
+    "shopt",
+    "source",
+    "unalias",
+    "unset",
     "umask",
 ];
 
-const BASH_ONLY_COMMANDS: [&str; 5] = ["builtin", "command", "time", "type", "ulimit"];
+const SHELL_ONLY_COMMANDS: [&str; 5] = ["builtin", "command", "time", "type", "ulimit"];
 
 const SCALAR_VARIABLES: [&str; 3] = ["HOME", "PWD", "USER"];
+
+const VARIABLE_KINDS: [&str; 2] = ["simple_expansion", "variable_expansion"];
 
 pub enum Conversion {
     Converted {
         statement: String,
-        note: Option<&'static str>,
+        note: Option<String>,
     },
     Failed(Vec<String>),
-}
-
-pub fn parse_bash(code: &str) -> Tree {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_bash::LANGUAGE.into())
-        .expect("Error loading Bash language");
-    parser.parse(code, None).expect("Error parsing code")
 }
 
 fn descendants(node: Node) -> Vec<Node> {
@@ -49,7 +53,7 @@ fn descendants(node: Node) -> Vec<Node> {
     nodes
 }
 
-fn is_valid_bash(tree: &Tree) -> bool {
+fn is_valid_script(tree: &Tree) -> bool {
     let has_subshell_argument = descendants(tree.root_node()).iter().any(|node| {
         node.kind() == "subshell"
             && node
@@ -61,14 +65,17 @@ fn is_valid_bash(tree: &Tree) -> bool {
 }
 
 fn command_name_nodes<'tree>(tree: &'tree Tree) -> Vec<Node<'tree>> {
-    let mut nodes = descendants(tree.root_node());
-    nodes.retain(|node| node.kind() == "command_name");
+    let mut nodes: Vec<Node> = descendants(tree.root_node())
+        .into_iter()
+        .filter(|node| node.kind() == "command")
+        .filter_map(|command| command.child_by_field_name("name"))
+        .collect();
     nodes.sort_by_key(|node| node.start_byte());
     nodes
 }
 
-pub fn used_commands(content: &str) -> Vec<String> {
-    command_name_nodes(&parse_bash(content))
+pub fn used_commands(content: &str, dialect: Dialect) -> Vec<String> {
+    command_name_nodes(&dialect.parse(content))
         .iter()
         .map(|node| content[node.byte_range()].to_string())
         .collect()
@@ -83,26 +90,34 @@ fn is_inside_substitution(node: Node) -> bool {
     })
 }
 
-/// Expands command names that are aliases themselves, as bash does.
+/// Expands command names that are aliases themselves, as shells do.
 fn expand_aliases(
     content: &str,
-    aliases: &HashMap<&str, (usize, &str)>,
+    dialect: Dialect,
+    aliases: &HashMap<&str, (usize, &Alias)>,
     expanded_names: &HashSet<&str>,
     should_expand: &dyn Fn(usize) -> bool,
 ) -> String {
     let mut output = content.to_string();
 
-    for node in command_name_nodes(&parse_bash(content)).iter().rev() {
-        let Some((name, (index, body))) = aliases.get_key_value(&content[node.byte_range()]) else {
+    for node in command_name_nodes(&dialect.parse(content)).iter().rev() {
+        let Some((name, (index, alias))) = aliases.get_key_value(&content[node.byte_range()])
+        else {
             continue;
         };
-        if expanded_names.contains(name) || !should_expand(*index) {
+        if expanded_names.contains(name) || alias.dialect != dialect || !should_expand(*index) {
             continue;
         }
 
         let mut nested_names = expanded_names.clone();
         nested_names.insert(name);
-        let expansion = expand_aliases(body, aliases, &nested_names, should_expand);
+        let expansion = expand_aliases(
+            &alias.content,
+            dialect,
+            aliases,
+            &nested_names,
+            should_expand,
+        );
         output.replace_range(node.byte_range(), &expansion);
     }
 
@@ -123,7 +138,7 @@ fn convert_expansions(node: Node, word: &str, source: &str) -> Option<String> {
 
     let mut text = word.replace('"', "");
     for expansion in descendants(node) {
-        if expansion.kind() != "simple_expansion" {
+        if !VARIABLE_KINDS.contains(&expansion.kind()) {
             continue;
         }
         let variable = &source[expansion.byte_range()][1..];
@@ -140,29 +155,34 @@ fn convert_expansions(node: Node, word: &str, source: &str) -> Option<String> {
     (!text.contains('$') || text.contains("($env.")).then(|| format!("$\"{}\"", text))
 }
 
-fn convert_word(node: Node, source: &str) -> Option<String> {
+fn convert_word(node: Node, source: &str, dialect: Dialect) -> Option<String> {
     let word = &source[node.byte_range()];
     let has_kind = |kinds: &[&str]| descendants(node).iter().any(|n| kinds.contains(&n.kind()));
 
     if has_kind(&[
         "ansi_c_string",
         "arithmetic_expansion",
+        "brace_expansion",
         "brace_expression",
         "command_substitution",
         "expansion",
+        "list_element_access",
         "process_substitution",
         "translated_string",
     ]) {
         return None;
     }
-    if has_kind(&["simple_expansion"]) {
+    if has_kind(&VARIABLE_KINDS) {
         return convert_expansions(node, word, source);
     }
     if is_bare_nushell_word(word) {
         return Some(word.to_string());
     }
 
-    let is_quoted = matches!(node.kind(), "string" | "raw_string");
+    let is_quoted = matches!(
+        node.kind(),
+        "string" | "raw_string" | "single_quote_string" | "double_quote_string"
+    );
     let has_shell_pattern = word.starts_with('~')
         || word.contains(['*', '?', '['])
         || (word.contains('{') && (word.contains(',') || word.contains("..")));
@@ -170,7 +190,7 @@ fn convert_word(node: Node, source: &str) -> Option<String> {
         return None;
     }
 
-    let text = remove_bash_quotes(word)?;
+    let text = dialect.remove_quotes(word)?;
     match text.split_once('=') {
         Some((flag, value)) if flag.starts_with("--") && is_bare_nushell_word(flag) => {
             Some(format!("{}={}", flag, quote_for_nushell(value)))
@@ -179,10 +199,15 @@ fn convert_word(node: Node, source: &str) -> Option<String> {
     }
 }
 
-fn convert_simple_command(content: &str) -> Option<String> {
-    let tree = parse_bash(content);
+fn convert_simple_command(content: &str, dialect: Dialect) -> Option<String> {
+    let content = content.trim();
+    let tree = dialect.parse(content);
     let root = tree.root_node();
-    if !is_valid_bash(&tree) || root.child_count() != 1 {
+    let is_terminator = |index: usize| {
+        root.child(index as _)
+            .is_some_and(|child| child.kind() == "\n" || child.byte_range().is_empty())
+    };
+    if !is_valid_script(&tree) || !(1..root.child_count()).all(is_terminator) {
         return None;
     }
 
@@ -197,14 +222,18 @@ fn convert_simple_command(content: &str) -> Option<String> {
         let text = &content[child.byte_range()];
 
         let word = match child.kind() {
-            "command_name" if index == 0 => {
-                if BASH_ONLY_COMMANDS.contains(&text) || !is_bare_nushell_word(text) {
+            _ if index == 0 => {
+                let is_variable_prefix = text.contains('=');
+                if SHELL_ONLY_COMMANDS.contains(&text)
+                    || is_variable_prefix
+                    || !is_bare_nushell_word(text)
+                {
                     return None;
                 }
                 text.to_string()
             }
             "word" | "number" | "string" | "raw_string" | "concatenation" | "simple_expansion" => {
-                convert_word(child, content)?
+                convert_word(child, content, dialect)?
             }
             _ => return None,
         };
@@ -220,9 +249,20 @@ fn convert_simple_command(content: &str) -> Option<String> {
     Some(words.join(" "))
 }
 
-fn convert_with_bash(name: &str, content: &str) -> Option<(String, Option<&'static str>)> {
-    let tree = parse_bash(content);
-    if content.trim().is_empty() || !is_valid_bash(&tree) {
+fn convert_with_shell(
+    name: &str,
+    content: &str,
+    dialect: Dialect,
+) -> Option<(String, Option<String>)> {
+    let content = match dialect {
+        Dialect::Fish => content.trim().trim_end_matches(';'),
+        Dialect::Bash | Dialect::Zsh => content,
+    };
+    let tree = dialect.parse(content);
+    let first_word = content.split_whitespace().next()?;
+    let is_parsed = is_valid_script(&tree);
+    let may_be_another_shell = dialect == Dialect::Bash;
+    if !is_parsed && (may_be_another_shell || SHELL_STATE_COMMANDS.contains(&first_word)) {
         return None;
     }
 
@@ -234,31 +274,48 @@ fn convert_with_bash(name: &str, content: &str) -> Option<(String, Option<&'stat
     let only_changes_shell_state = commands
         .iter()
         .all(|command| SHELL_STATE_COMMANDS.contains(command));
-    if only_changes_shell_state {
+    if is_parsed && only_changes_shell_state {
         return None;
     }
 
     let uses_positionals = descendants(tree.root_node()).iter().any(|node| {
-        matches!(node.kind(), "simple_expansion" | "expansion")
-            && content[node.byte_range()]
-                .trim_start_matches(['$', '{'])
-                .starts_with(|c: char| c.is_ascii_digit() || c == '@' || c == '*')
+        let is_expansion = node.kind() == "expansion" || VARIABLE_KINDS.contains(&node.kind());
+        let variable = content
+            .get(node.byte_range())
+            .unwrap_or_default()
+            .trim_start_matches(['$', '{']);
+
+        is_expansion
+            && match dialect {
+                Dialect::Fish => variable.starts_with("argv"),
+                Dialect::Bash | Dialect::Zsh => {
+                    variable.starts_with(|c: char| c.is_ascii_digit() || c == '@' || c == '*')
+                }
+            }
     });
-    let with_arguments = format!("{} \"$@\"", content.trim_end());
-    let script = if uses_positionals || !is_valid_bash(&parse_bash(&with_arguments)) {
+    let with_arguments = format!("{} {}", content.trim_end(), dialect.arguments_variable());
+    let is_fish_background_job = dialect == Dialect::Fish && content.ends_with('&');
+    let script = if uses_positionals
+        || is_fish_background_job
+        || (is_parsed && !is_valid_script(&dialect.parse(&with_arguments)))
+    {
         content
     } else {
         &with_arguments
     };
 
-    let note = commands.contains(&"cd").then_some(SUBSHELL_CD_NOTE);
+    let note = commands.contains(&"cd").then(|| {
+        format!(
+            "Runs in {}, directory changes do not persist",
+            dialect.name()
+        )
+    });
 
     Some((
         format!(
-            "def --wrapped {} [...args] {{ ^bash -c {} {} ...$args }}",
+            "def --wrapped {} [...args] {{ {} }}",
             name,
-            quote_for_nushell(script),
-            quote_for_nushell(name)
+            dialect.nushell_call(name, script)
         ),
         note,
     ))
@@ -267,18 +324,25 @@ fn convert_with_bash(name: &str, content: &str) -> Option<(String, Option<&'stat
 fn convert_alias(
     alias: &Alias,
     index: usize,
-    aliases: &HashMap<&str, (usize, &str)>,
+    aliases: &HashMap<&str, (usize, &Alias)>,
 ) -> Conversion {
+    if let Some(reason) = &alias.unsupported {
+        return Conversion::Failed(vec![reason.clone()]);
+    }
+
+    let dialect = alias.dialect;
     let own_name = HashSet::from([alias.name.as_str()]);
-    let content = expand_aliases(&alias.content, aliases, &own_name, &|other| other > index);
+    let content = expand_aliases(&alias.content, dialect, aliases, &own_name, &|other| {
+        other > index
+    });
     let is_valid = |statement: &str| validate_nushell_statement(&alias.name, statement).is_valid;
 
     let mut candidates = Vec::new();
-    let simple_command = convert_simple_command(&content);
+    let simple_command = convert_simple_command(&content, dialect);
 
     if let Some(command) = &simple_command {
         candidates.push((format!("alias {} = {}", alias.name, command), None));
-    } else if !is_valid_bash(&parse_bash(&content)) {
+    } else if dialect == Dialect::Bash && !is_valid_script(&dialect.parse(&content)) {
         candidates.push((format!("alias {} = {}", alias.name, content), None));
     }
 
@@ -290,8 +354,9 @@ fn convert_alias(
             }
         }
 
-        let bash_content = expand_aliases(&alias.content, aliases, &own_name, &|_| true);
-        candidates.extend(convert_with_bash(&alias.name, &bash_content));
+        let expanded_content =
+            expand_aliases(&alias.content, dialect, aliases, &own_name, &|_| true);
+        candidates.extend(convert_with_shell(&alias.name, &expanded_content, dialect));
     }
 
     candidates
@@ -309,16 +374,19 @@ fn convert_alias(
 
 /// Converts the aliases, keeping only the last definition of each name.
 pub fn convert_aliases(aliases: &[Alias]) -> Vec<(&Alias, Conversion)> {
-    let definitions: HashMap<&str, (usize, &str)> = aliases
+    let definitions: HashMap<&str, (usize, &Alias)> = aliases
         .iter()
         .enumerate()
-        .map(|(index, alias)| (alias.name.as_str(), (index, alias.content.as_str())))
+        .filter(|(_, alias)| alias.unsupported.is_none())
+        .map(|(index, alias)| (alias.name.as_str(), (index, alias)))
         .collect();
 
     aliases
         .par_iter()
         .enumerate()
-        .filter(|(index, alias)| definitions[alias.name.as_str()].0 == *index)
+        .filter(|(index, alias)| {
+            alias.unsupported.is_some() || definitions[alias.name.as_str()].0 == *index
+        })
         .map(|(index, alias)| (alias, convert_alias(alias, index, &definitions)))
         .collect()
 }
@@ -328,6 +396,10 @@ mod tests {
     use super::*;
 
     fn convert(definitions: &[(&str, &str)]) -> Vec<Option<String>> {
+        convert_from(Dialect::Bash, definitions)
+    }
+
+    fn convert_from(dialect: Dialect, definitions: &[(&str, &str)]) -> Vec<Option<String>> {
         let aliases: Vec<Alias> = definitions
             .iter()
             .map(|(name, content)| Alias {
@@ -335,6 +407,8 @@ mod tests {
                 content: content.to_string(),
                 is_valid_nushell: false,
                 error_messages: Vec::new(),
+                dialect,
+                unsupported: None,
             })
             .collect();
 
@@ -456,5 +530,65 @@ mod tests {
             convert(&[("a", "git status"), ("a", "git log")]),
             [Some("alias a = git log".to_string())]
         );
+    }
+
+    #[test]
+    fn zsh_syntax_runs_in_zsh() {
+        assert_eq!(
+            convert_from(Dialect::Zsh, &[("a", "git status -s"), ("b", "a | cat")]),
+            [
+                Some("alias a = git status -s".to_string()),
+                Some(
+                    "def --wrapped b [...args] { ^zsh -fc 'git status -s | cat \"$@\"' 'b' ...$args }"
+                        .to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn converts_simple_fish_commands() {
+        assert_eq!(
+            convert_from(
+                Dialect::Fish,
+                &[
+                    ("a", "git log --format='%h x'"),
+                    ("b", "nvim ~/x $HOME/y"),
+                    ("c", "ls -A"),
+                ]
+            ),
+            [
+                Some("alias a = git log --format='%h x'".to_string()),
+                Some("alias b = nvim ~/x $\"($env.HOME)/y\"".to_string()),
+                Some("alias c = ^ls -A".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn fish_syntax_runs_in_fish() {
+        for (content, script) in [
+            ("git a; and git b", "git a; and git b $argv"),
+            ("git a && git b;", "git a && git b $argv"),
+            ("git a | cat", "git a | cat $argv"),
+            ("git rm (git ls-files -d)", "git rm (git ls-files -d) $argv"),
+            ("FOO=1 git a", "FOO=1 git a $argv"),
+            ("git a $argv[1]", "git a $argv[1]"),
+            ("git a &", "git a &"),
+            ("git a > f", "git a > f $argv"),
+            ("git diff HEAD^", "git diff HEAD^ $argv"),
+        ] {
+            assert_eq!(
+                convert_from(Dialect::Fish, &[("x", content)]),
+                [Some(format!(
+                    "def --wrapped x [...args] {{ ^fish --no-config -c '{script}' -- ...$args }}"
+                ))]
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unparsed_scripts_that_change_the_shell() {
+        assert_eq!(convert_from(Dialect::Fish, &[("x", "cd HEAD^")]), [None]);
     }
 }

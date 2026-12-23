@@ -33,7 +33,7 @@ pub fn process_and_write_aliases(
     let results: Vec<String> = convert_aliases(&aliases)
         .into_par_iter()
         .map(|(alias, conversion)| {
-            let commands = used_commands(&alias.content);
+            let commands = used_commands(&alias.content, alias.dialect);
             let matching_cmd = alias_ignore_result
                 .command_ignores
                 .iter()
