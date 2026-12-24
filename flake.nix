@@ -34,15 +34,16 @@
           clippy
           rustc
           cargo
-          rustfmt
           rust-src
         ]);
+      rustfmtNightly = fenix.packages.${prev.stdenv.hostPlatform.system}.latest.rustfmt;
     };
 
     devShells = forEachSupportedSystem ({pkgs}: {
       default = pkgs.mkShell {
         packages = with pkgs; [
           rustToolchain
+          rustfmtNightly
           openssl
           pkg-config
           cargo-deny
