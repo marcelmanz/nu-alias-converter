@@ -27,12 +27,7 @@ pub fn print_tree(cursor: &mut TreeCursor, source: &[u8], depth: usize) {
     if node.child_count() == 0 {
         let text = &source[node.byte_range()];
         if let Ok(text) = std::str::from_utf8(text) {
-            println!(
-                "{:indent$}Text: \"{}\"",
-                "",
-                text,
-                indent = (depth + 1) * 2
-            );
+            println!("{:indent$}Text: \"{}\"", "", text, indent = (depth + 1) * 2);
         }
     }
 

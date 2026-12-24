@@ -36,7 +36,7 @@ const VARIABLE_KINDS: [&str; 2] = ["simple_expansion", "variable_expansion"];
 pub enum Conversion {
     Converted {
         statement: String,
-        note: Option<String>,
+        note:      Option<String>,
     },
     Failed(Vec<String>),
 }

@@ -1,21 +1,21 @@
 use super::flags::{Flag, COMPLETIONS_DESCRIPTION, FLAGS, PATH_DESCRIPTION};
 
 struct Shell {
-    name: &'static str,
+    name:     &'static str,
     generate: fn() -> String,
 }
 
 const SHELLS: &[Shell] = &[
     Shell {
-        name: "bash",
+        name:     "bash",
         generate: bash,
     },
     Shell {
-        name: "fish",
+        name:     "fish",
         generate: fish,
     },
     Shell {
-        name: "nushell",
+        name:     "nushell",
         generate: nushell,
     },
 ];

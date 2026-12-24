@@ -10,7 +10,7 @@ use std::{
 // * `file_path` - The path to the file to be validated
 // # Returns
 // A boolean value indicating whether the file path is valid or not
-fn validate_file_path(file_path: &PathBuf) -> bool {
+fn validate_file_path(file_path: &Path) -> bool {
     let valid_extension = file_path
         .extension()
         .map(|ext| ext == "sh" || ext == "bash" || ext == "zsh" || ext == "fish")
@@ -252,7 +252,7 @@ mod tests {
             let dir_path = PathBuf::from("./src/test/examples/aliases_dir/");
             let aliases = process_path(dir_path).unwrap();
             assert_eq!(aliases.len(), 5);
-            
+
             // Check that all expected aliases are present regardless of order
             let alias_names: Vec<&str> = aliases.iter().map(|a| a.name.as_str()).collect();
             assert!(alias_names.contains(&"brc"));
@@ -260,20 +260,20 @@ mod tests {
             assert!(alias_names.contains(&"ls"));
             assert!(alias_names.contains(&"ll"));
             assert!(alias_names.contains(&"la"));
-            
+
             // Find specific aliases by name to verify content
             let brc_alias = aliases.iter().find(|a| a.name == "brc").unwrap();
             assert_eq!(brc_alias.content, "cat \"$HOME\"/.bashrc");
-            
+
             let brcs_alias = aliases.iter().find(|a| a.name == "brcs").unwrap();
             assert_eq!(brcs_alias.content, "source \"$HOME\"/.bashrc");
-            
+
             let ls_alias = aliases.iter().find(|a| a.name == "ls").unwrap();
             assert_eq!(ls_alias.content, "ls --color=auto");
-            
+
             let ll_alias = aliases.iter().find(|a| a.name == "ll").unwrap();
             assert_eq!(ll_alias.content, "ls -l");
-            
+
             let la_alias = aliases.iter().find(|a| a.name == "la").unwrap();
             assert_eq!(la_alias.content, "ls -A");
         }
@@ -293,7 +293,8 @@ mod tests {
 
         #[test]
         fn follows_sourced_files() {
-            let aliases = process_path(PathBuf::from("./src/test/examples/nested/main.sh")).unwrap();
+            let aliases =
+                process_path(PathBuf::from("./src/test/examples/nested/main.sh")).unwrap();
             let definitions: Vec<(&str, &str)> = aliases
                 .iter()
                 .map(|alias| (alias.name.as_str(), alias.content.as_str()))
@@ -335,7 +336,8 @@ mod tests {
         #[test]
         fn resolves_static_source_paths() {
             let home = PathBuf::from(env::var_os("HOME").unwrap());
-            let resolve = |argument| resolve_source_path(argument, Path::new("/dir/file.sh"), Dialect::Bash);
+            let resolve =
+                |argument| resolve_source_path(argument, Path::new("/dir/file.sh"), Dialect::Bash);
 
             assert_eq!(resolve("~/a.sh"), Some(home.join("a.sh")));
             assert_eq!(resolve("\"$HOME\"/a.sh"), Some(home.join("a.sh")));

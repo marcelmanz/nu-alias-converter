@@ -6,7 +6,8 @@ use std::{
 };
 
 use crate::{
-    command::arguments::CliArgs, config::alias_ignore::AliasIgnoreResult,
+    command::arguments::CliArgs,
+    config::alias_ignore::AliasIgnoreResult,
     syntax_tree::{
         alias::Alias,
         convert::{convert_aliases, used_commands, Conversion},
@@ -102,8 +103,11 @@ pub fn process_and_write_aliases(
             if args.no_comments {
                 return String::new();
             }
-            format!("# alias {} = {} # {}", alias.name, alias.content, failure_reason)
-                .replace('\n', "\n# ")
+            format!(
+                "# alias {} = {} # {}",
+                alias.name, alias.content, failure_reason
+            )
+            .replace('\n', "\n# ")
         })
         .collect();
 

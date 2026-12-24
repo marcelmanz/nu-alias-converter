@@ -1,7 +1,7 @@
 pub struct Flag {
-    pub short: &'static str,
-    pub long: &'static str,
-    pub value: Option<&'static str>,
+    pub short:       &'static str,
+    pub long:        &'static str,
+    pub value:       Option<&'static str>,
     pub description: &'static str,
 }
 
@@ -21,33 +21,33 @@ pub const EXAMPLE: &str = "nuit --no-comments ~/.bash_aliases";
 
 pub const FLAGS: &[Flag] = &[
     Flag {
-        short: "-nc",
-        long: "--no-comments",
-        value: None,
+        short:       "-nc",
+        long:        "--no-comments",
+        value:       None,
         description: "Do not include comments with the failed aliases in the output",
     },
     Flag {
-        short: "-d",
-        long: "--debug",
-        value: None,
+        short:       "-d",
+        long:        "--debug",
+        value:       None,
         description: "Print debug information during conversion",
     },
     Flag {
-        short: "-h",
-        long: "--help",
-        value: None,
+        short:       "-h",
+        long:        "--help",
+        value:       None,
         description: "Display this help message and exit",
     },
     Flag {
-        short: "-o",
-        long: "--output",
-        value: Some("file"),
+        short:       "-o",
+        long:        "--output",
+        value:       Some("file"),
         description: "Specify the output file path, default bash-aliases.nu",
     },
     Flag {
-        short: "-v",
-        long: "--version",
-        value: None,
+        short:       "-v",
+        long:        "--version",
+        value:       None,
         description: "Display the version of the program",
     },
 ];

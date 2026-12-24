@@ -23,7 +23,7 @@ pub fn extract_alias(command: Node, source: &[u8]) -> Option<DefinitionKind> {
     };
 
     Some(DefinitionKind::Alias {
-        name: name.to_string(),
+        name:    name.to_string(),
         content: content.to_string(),
     })
 }

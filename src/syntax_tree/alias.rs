@@ -75,13 +75,13 @@ pub struct Alias {
 #[derive(Debug, PartialEq)]
 pub enum DefinitionKind {
     Alias {
-        name: String,
+        name:    String,
         content: String,
     },
     Unsupported {
-        name: String,
+        name:    String,
         content: String,
-        reason: String,
+        reason:  String,
     },
     Unalias(Vec<String>),
     UnaliasAll,
@@ -159,15 +159,21 @@ fn collect_definitions(
                     fish::extract_alias(node, source).into_iter().for_each(add);
                 }
                 Some("abbr") if dialect == Dialect::Fish => {
-                    fish::extract_abbreviation(node, source).into_iter().for_each(add);
+                    fish::extract_abbreviation(node, source)
+                        .into_iter()
+                        .for_each(add);
                 }
                 Some("functions") if dialect == Dialect::Fish && always_runs(node) => {
-                    fish::extract_erased_functions(node, source).into_iter().for_each(add);
+                    fish::extract_erased_functions(node, source)
+                        .into_iter()
+                        .for_each(add);
                 }
                 Some("alias") => extract_aliases(node, source, dialect)
                     .into_iter()
                     .for_each(add),
-                Some("unalias") if dialect != Dialect::Fish && always_runs(node) => add(extract_unalias(node, source)),
+                Some("unalias") if dialect != Dialect::Fish && always_runs(node) => {
+                    add(extract_unalias(node, source))
+                }
                 Some("source" | ".") => {
                     let path = node
                         .child_by_field_name("argument")
@@ -193,8 +199,7 @@ fn collect_definitions(
 pub fn validate_aliases(aliases: &mut [Alias]) {
     // Parallel validation of aliases
     aliases.par_iter_mut().for_each(|alias| {
-        let validate_result =
-            validate_alias_with_nu_parser(&alias.name, &alias.content);
+        let validate_result = validate_alias_with_nu_parser(&alias.name, &alias.content);
 
         // This might not be useful for the end user
         // if should_debug {
@@ -227,16 +232,16 @@ mod tests {
 
     fn alias(name: &str, content: &str) -> DefinitionKind {
         DefinitionKind::Alias {
-            name: name.to_string(),
+            name:    name.to_string(),
             content: content.to_string(),
         }
     }
 
     fn unsupported(name: &str, content: &str, reason: &str) -> DefinitionKind {
         DefinitionKind::Unsupported {
-            name: name.to_string(),
+            name:    name.to_string(),
             content: content.to_string(),
-            reason: reason.to_string(),
+            reason:  reason.to_string(),
         }
     }
 

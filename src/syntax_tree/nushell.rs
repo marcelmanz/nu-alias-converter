@@ -29,9 +29,7 @@ use crate::command::arguments;
 //     let engine_state = nu_cli::add_cli_context(engine_state);
 //     nu_explore::add_explore_context(engine_state)
 fn create_nu_engine_state() -> EngineState {
-    let engine_state = nu_command::add_shell_command_context(nu_cmd_lang::create_default_context());
-
-    engine_state
+    nu_command::add_shell_command_context(nu_cmd_lang::create_default_context())
 }
 
 static ENGINE_STATE: LazyLock<EngineState> = LazyLock::new(create_nu_engine_state);
@@ -41,7 +39,7 @@ pub fn is_nushell_command(name: &str) -> bool {
 }
 
 pub struct AliasValidationResult {
-    pub is_valid: bool,
+    pub is_valid:       bool,
     pub error_messages: Vec<String>,
 }
 
@@ -53,7 +51,7 @@ pub fn validate_nushell_statement(name: &str, statement: &str) -> AliasValidatio
     let mut working_set = StateWorkingSet::new(&ENGINE_STATE);
     let alias_bytes = statement.as_bytes();
 
-    let _ = working_set.add_file("alias.nu".into(), &alias_bytes.to_vec());
+    let _ = working_set.add_file("alias.nu", alias_bytes);
 
     let block = parse(
         &mut working_set,
@@ -76,12 +74,12 @@ pub fn validate_nushell_statement(name: &str, statement: &str) -> AliasValidatio
         }
     } else if block.pipelines.len() != 1 || block.pipelines[0].len() != 1 {
         AliasValidationResult {
-            is_valid: false,
+            is_valid:       false,
             error_messages: vec!["Only a single command can be aliased.".to_string()],
         }
     } else {
         AliasValidationResult {
-            is_valid: true,
+            is_valid:       true,
             error_messages: Vec::new(),
         }
     }

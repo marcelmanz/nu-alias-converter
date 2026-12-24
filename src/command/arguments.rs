@@ -106,9 +106,9 @@ impl CliArgs {
             std::process::exit(0);
         }
 
-        let file_path = gathered.file_path.ok_or(
-            "No file path provided.\nShow the help menu with -h or --help",
-        )?;
+        let file_path = gathered
+            .file_path
+            .ok_or("No file path provided.\nShow the help menu with -h or --help")?;
 
         Ok(Self {
             file_path,

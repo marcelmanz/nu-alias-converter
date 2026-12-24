@@ -56,10 +56,7 @@ pub fn get_ignore_set() -> Option<AliasIgnoreResult> {
                     command_ignores.push(alias_name);
                 } else {
                     if should_debug {
-                        println!(
-                            "IGNORE({}): Alias ignored from alias list",
-                            alias_name
-                        );
+                        println!("IGNORE({}): Alias ignored from alias list", alias_name);
                     }
 
                     alias_ignores.insert(alias_name);
