@@ -5,7 +5,9 @@ nuit ~/.bash_aliases
 ```
 
 This writes `bash-aliases.nu` in the current directory, replacing it if it
-exists. Choose another path with `-o`:
+exists. If the input can't be read, the existing file is kept.
+
+Choose another path with `-o`:
 
 ```
 nuit ~/.bash_aliases -o ~/aliases.nu

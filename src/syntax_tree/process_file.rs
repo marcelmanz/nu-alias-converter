@@ -2,7 +2,7 @@ use crate::command::arguments::DEBUG_MODE_GLOBAL;
 use crate::syntax_tree::alias::{find_definitions, validate_aliases, Alias, DefinitionKind};
 use crate::syntax_tree::dialect::Dialect;
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -74,25 +74,15 @@ fn collect_aliases(
     in_function: bool,
     files_being_read: &mut Vec<PathBuf>,
     aliases: &mut Vec<Alias>,
-) {
+) -> io::Result<()> {
     let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
 
-    let read_result = fs::canonicalize(file_path)
-        .and_then(|canonical_path| Ok((fs::read(file_path)?, canonical_path)));
-    let (bytes, canonical_path) = match read_result {
-        Ok(result) => result,
-        Err(e) => {
-            if should_debug {
-                eprintln!("ERROR_READING({}): {:?}", file_path.display(), e);
-            }
-            return;
-        }
-    };
-
+    let canonical_path = fs::canonicalize(file_path)?;
+    let bytes = fs::read(file_path)?;
     let code = String::from_utf8_lossy(&bytes);
 
     if files_being_read.contains(&canonical_path) {
-        return;
+        return Ok(());
     }
     if should_debug {
         println!("Processing valid file: {}", file_path.display());
@@ -142,13 +132,16 @@ fn collect_aliases(
                     .filter(|path| path.is_file());
                 match path {
                     Some(path) => {
-                        collect_aliases(
+                        let result = collect_aliases(
                             &path,
                             Some(dialect),
                             in_function,
                             files_being_read,
                             aliases,
                         );
+                        if let (Err(e), true) = (result, should_debug) {
+                            eprintln!("ERROR_READING({}): {:?}", path.display(), e);
+                        }
                     }
                     None if should_debug => {
                         println!("SKIPPED_SOURCE({}): {}", file_path.display(), argument);
@@ -160,6 +153,7 @@ fn collect_aliases(
     }
 
     files_being_read.pop();
+    Ok(())
 }
 
 /// Processes a single file, and the files it sources, to extract aliases.
@@ -168,11 +162,11 @@ fn collect_aliases(
 ///
 /// # Returns
 /// A vector of `Alias` instances extracted from the file.
-pub fn process_file(file_path: PathBuf) -> Vec<Alias> {
+pub fn process_file(file_path: PathBuf) -> io::Result<Vec<Alias>> {
     let mut aliases = Vec::new();
-    collect_aliases(&file_path, None, false, &mut Vec::new(), &mut aliases);
+    collect_aliases(&file_path, None, false, &mut Vec::new(), &mut aliases)?;
     validate_aliases(&mut aliases);
-    aliases
+    Ok(aliases)
 }
 
 /// Processes all files in a directory to extract aliases.
@@ -181,24 +175,38 @@ pub fn process_file(file_path: PathBuf) -> Vec<Alias> {
 ///
 /// # Returns
 /// A vector of `Alias` instances extracted from all files in the directory.
-pub fn process_dir(dir_path: PathBuf) -> Vec<Alias> {
-    let files = fs::read_dir(dir_path).expect("Error reading directory");
+pub fn process_dir(dir_path: PathBuf) -> io::Result<Vec<Alias>> {
+    let files = fs::read_dir(dir_path)?;
 
     let mut all_aliases = Vec::new();
 
     let mut paths: Vec<PathBuf> = files
-        .map(|file| file.expect("Error reading file").path())
-        .collect();
+        .map(|file| file.map(|file| file.path()))
+        .collect::<io::Result<_>>()?;
     paths.sort();
+
+    let mut last_error = None;
+    let mut has_read_file = false;
 
     for path in paths {
         if path.is_file() && validate_file_path(&path) {
-            let aliases = process_file(path);
-            all_aliases.extend(aliases);
+            match process_file(path.clone()) {
+                Ok(aliases) => {
+                    has_read_file = true;
+                    all_aliases.extend(aliases);
+                }
+                Err(e) => {
+                    eprintln!("Skipped {}: {}", path.display(), e);
+                    last_error = Some(e);
+                }
+            }
         }
     }
 
-    all_aliases
+    match last_error {
+        Some(e) if !has_read_file => Err(e),
+        _ => Ok(all_aliases),
+    }
 }
 
 /// Processes a file or directory path to extract aliases.
@@ -207,7 +215,7 @@ pub fn process_dir(dir_path: PathBuf) -> Vec<Alias> {
 ///
 /// # Returns
 /// A vector of `Alias` instances extracted from the file or directory.
-pub fn process_path(file_path: PathBuf) -> Vec<Alias> {
+pub fn process_path(file_path: PathBuf) -> io::Result<Vec<Alias>> {
     if file_path.is_dir() {
         process_dir(file_path)
     } else {
@@ -225,7 +233,7 @@ mod tests {
         #[test]
         fn extracts_aliases_from_file() {
             let file_path = PathBuf::from("./src/test/examples/.bash_aliases");
-            let aliases = process_path(file_path);
+            let aliases = process_path(file_path).unwrap();
             assert_eq!(aliases.len(), 8);
             assert_eq!(aliases[7].name, "greet");
             assert_eq!(aliases[1].name, "ll");
@@ -242,7 +250,7 @@ mod tests {
         #[test]
         fn extracts_aliases_from_directory() {
             let dir_path = PathBuf::from("./src/test/examples/aliases_dir/");
-            let aliases = process_path(dir_path);
+            let aliases = process_path(dir_path).unwrap();
             assert_eq!(aliases.len(), 5);
             
             // Check that all expected aliases are present regardless of order
@@ -275,7 +283,7 @@ mod tests {
             let file_path =
                 env::temp_dir().join(format!("nuit-invalid-utf8-{}.sh", std::process::id()));
             fs::write(&file_path, b"# caf\xe9\nalias gs='git status'\n").unwrap();
-            let aliases = process_path(file_path.clone());
+            let aliases = process_path(file_path.clone()).unwrap();
             fs::remove_file(&file_path).unwrap();
 
             assert_eq!(aliases.len(), 1);
@@ -285,7 +293,7 @@ mod tests {
 
         #[test]
         fn follows_sourced_files() {
-            let aliases = process_path(PathBuf::from("./src/test/examples/nested/main.sh"));
+            let aliases = process_path(PathBuf::from("./src/test/examples/nested/main.sh")).unwrap();
             let definitions: Vec<(&str, &str)> = aliases
                 .iter()
                 .map(|alias| (alias.name.as_str(), alias.content.as_str()))
@@ -304,7 +312,7 @@ mod tests {
 
         #[test]
         fn sourced_files_use_the_dialect_of_the_sourcing_file() {
-            let aliases = process_path(PathBuf::from("./src/test/examples/config.fish"));
+            let aliases = process_path(PathBuf::from("./src/test/examples/config.fish")).unwrap();
             let sourced = aliases.iter().find(|alias| alias.name == "ll").unwrap();
 
             assert_eq!(sourced.dialect, Dialect::Fish);
@@ -313,7 +321,7 @@ mod tests {
 
         #[test]
         fn zsh_suffix_aliases_do_not_hide_regular_ones() {
-            let aliases = process_path(PathBuf::from("./src/test/examples/.zshrc"));
+            let aliases = process_path(PathBuf::from("./src/test/examples/.zshrc")).unwrap();
             let conversions = convert_aliases(&aliases);
             let md: Vec<bool> = conversions
                 .iter()
@@ -355,9 +363,14 @@ mod tests {
         use super::super::*;
 
         #[test]
+        fn unreadable_input() {
+            assert!(process_path(PathBuf::from("./src/test/examples/missing.sh")).is_err());
+        }
+
+        #[test]
         fn unknown_flags() {
             let file_path = PathBuf::from("./src/test/examples/.bash_aliases");
-            let aliases = process_path(file_path);
+            let aliases = process_path(file_path).unwrap();
             assert_eq!(aliases[0].name, "ls");
             assert_eq!(aliases[0].content, "ls --color=auto");
             assert!(!aliases[0].is_valid_nushell);
@@ -377,7 +390,7 @@ mod tests {
         #[test]
         fn undefined_variables() {
             let file_path = PathBuf::from("./src/test/examples/.bash_aliases");
-            let aliases = process_path(file_path);
+            let aliases = process_path(file_path).unwrap();
             assert_eq!(aliases[5].name, "invalid_nushell_alias");
             assert_eq!(aliases[5].content, "echo $HOME");
             assert!(!aliases[5].is_valid_nushell);
@@ -387,7 +400,7 @@ mod tests {
         #[test]
         fn alias_to_parser_keyword() {
             let file_path = PathBuf::from("./src/test/examples/.bash_aliases");
-            let aliases = process_path(file_path);
+            let aliases = process_path(file_path).unwrap();
             assert_eq!(aliases[6].name, "node15");
             assert_eq!(aliases[6].content, "source /usr/share/nvm/init-nvm.sh");
             assert!(!aliases[6].is_valid_nushell);

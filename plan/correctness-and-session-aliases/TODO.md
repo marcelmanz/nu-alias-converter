@@ -16,19 +16,19 @@
   - [ ] Run clippy in CI with warnings denied
   - [ ] Add the failing cases from the plan as fixtures
 
-- [ ] Never lose the previous output
-  - [ ] Fail with an error when the input can't be read
-  - [ ] Report and skip unreadable files in directory mode
-  - [ ] Read files that are not valid UTF-8
-  - [ ] Write to a temporary file, then rename it
-  - [ ] Keep a symlinked output file as a symlink
-  - [ ] Show an error instead of a panic when the output can't be written
+- [x] Never lose the previous output
+  - [x] Fail with an error when the input can't be read
+  - [x] Report and skip unreadable files in directory mode
+  - [x] Read files that are not valid UTF-8
+  - [x] Write to a temporary file, then rename it
+  - [x] Keep a symlinked output file as a symlink
+  - [x] Show an error instead of a panic when the output can't be written
 
-- [ ] Call the external when a builtin does not behave the same
-  - [ ] Add the table of flags that match
-  - [ ] Check grouped flags letter by letter
-  - [ ] Always use the external for date, find, join, sort, split and uniq
-  - [ ] Keep names that are aliases in the same file
+- [x] Call the external when a builtin does not behave the same
+  - [x] Add the table of flags that match
+  - [x] Check grouped flags letter by letter
+  - [x] Always use the external for date, find, join, sort, split and uniq
+  - [x] Keep names that are aliases in the same file
 
 - [ ] Validate the whole output file
   - [ ] Apply the ignore file before choosing statements

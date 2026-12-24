@@ -1,4 +1,5 @@
 pub mod alias;
+pub mod builtins;
 pub mod convert;
 pub mod dialect;
 pub mod fish;

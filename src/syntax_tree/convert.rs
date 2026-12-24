@@ -5,6 +5,7 @@ use tree_sitter::{Node, Tree};
 
 use super::{
     alias::Alias,
+    builtins::behaves_like_external,
     dialect::Dialect,
     nushell::{is_nushell_command, validate_nushell_statement},
     quoting::quote_for_nushell,
@@ -199,7 +200,7 @@ fn convert_word(node: Node, source: &str, dialect: Dialect) -> Option<String> {
     }
 }
 
-fn convert_simple_command(content: &str, dialect: Dialect) -> Option<String> {
+fn convert_simple_command(content: &str, dialect: Dialect) -> Option<Vec<String>> {
     let content = content.trim();
     let tree = dialect.parse(content);
     let root = tree.root_node();
@@ -246,7 +247,7 @@ fn convert_simple_command(content: &str, dialect: Dialect) -> Option<String> {
         words.push(word);
     }
 
-    Some(words.join(" "))
+    Some(words)
 }
 
 fn convert_with_shell(
@@ -340,17 +341,35 @@ fn convert_alias(
     let mut candidates = Vec::new();
     let simple_command = convert_simple_command(&content, dialect);
 
-    if let Some(command) = &simple_command {
-        candidates.push((format!("alias {} = {}", alias.name, command), None));
+    if let Some(words) = &simple_command {
+        let command_name = words[0].as_str();
+        let is_converted_alias = || {
+            aliases
+                .get(command_name)
+                .is_some_and(|(other, definition)| {
+                    *other < index
+                        && matches!(
+                            convert_alias(definition, *other, aliases),
+                            Conversion::Converted { .. }
+                        )
+                })
+        };
+        if !is_nushell_command(command_name)
+            || SHELL_STATE_COMMANDS.contains(&command_name)
+            || behaves_like_external(command_name, &words[1..])
+            || is_converted_alias()
+        {
+            candidates.push((format!("alias {} = {}", alias.name, words.join(" ")), None));
+        }
     } else if dialect == Dialect::Bash && !is_valid_script(&dialect.parse(&content)) {
         candidates.push((format!("alias {} = {}", alias.name, content), None));
     }
 
     if !is_nushell_command(&alias.name) {
-        if let Some(command) = &simple_command {
-            let command_name = command.split(' ').next().unwrap_or_default();
+        if let Some(words) = &simple_command {
+            let command_name = words[0].as_str();
             if is_nushell_command(command_name) && !SHELL_STATE_COMMANDS.contains(&command_name) {
-                candidates.push((format!("alias {} = ^{}", alias.name, command), None));
+                candidates.push((format!("alias {} = ^{}", alias.name, words.join(" ")), None));
             }
         }
 
@@ -448,6 +467,31 @@ mod tests {
     #[test]
     fn unsupported_builtin_usage_calls_the_external() {
         assert_converts("la", "ls -A", "alias la = ^ls -A");
+        assert_converts("lt", "ls -lt", "alias lt = ^ls -lt");
+        assert_converts("k9", "kill -9", "alias k9 = ^kill -9");
+        assert_converts("today", "date", "alias today = ^date");
+    }
+
+    #[test]
+    fn builtins_with_matching_flags_stay_native() {
+        assert_converts("ll", "ls -la", "alias ll = ls -la");
+        assert_converts("rm", "rm -i", "alias rm = rm -i");
+        assert_converts("reload", "exec zsh -l", "alias reload = exec zsh -l");
+    }
+
+    #[test]
+    fn names_of_converted_aliases_are_not_builtins() {
+        assert_eq!(
+            convert(&[("ls", "eza"), ("lt", "ls -t")]),
+            [
+                Some("alias ls = eza".to_string()),
+                Some("alias lt = ls -t".to_string()),
+            ]
+        );
+        assert_eq!(
+            convert(&[("ls", "ls -h"), ("lt", "ls -t")]),
+            [None, Some("alias lt = ^ls -t".to_string())]
+        );
     }
 
     #[test]

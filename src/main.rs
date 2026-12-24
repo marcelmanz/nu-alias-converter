@@ -55,6 +55,12 @@ fn main() {
         command_ignores: Vec::new(),
     });
 
-    let aliases = process_path(file_path);
-    process_and_write_aliases(aliases, alias_ignore_result, &args);
+    let aliases = process_path(file_path).unwrap_or_else(|e| {
+        eprintln!("Error: Could not read {}: {}", args.file_path, e);
+        std::process::exit(1);
+    });
+    if let Err(e) = process_and_write_aliases(aliases, alias_ignore_result, &args) {
+        eprintln!("Error: Could not write {}: {}", args.output_path, e);
+        std::process::exit(1);
+    }
 }
