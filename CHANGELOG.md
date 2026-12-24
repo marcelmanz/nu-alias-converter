@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Find nested aliases and follow sourced files
 - Add zsh and fish alias support
+- Add shell completions and man page
 
 ### Documentation
 
