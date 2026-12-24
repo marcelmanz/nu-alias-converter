@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [unreleased]
+
+### Bug Fixes
+
+- Keep aliases from files with invalid UTF-8
+
 ## [0.3.0] - 2026-12-24
 
 ### Features
