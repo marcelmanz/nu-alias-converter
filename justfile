@@ -10,6 +10,13 @@ test:
 wtest:
     cargo watch -x 'test -- --show-output'
 
+format:
+    cargo fmt
+
+lint:
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+
 check:
     bacon
 
