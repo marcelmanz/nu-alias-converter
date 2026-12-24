@@ -9,6 +9,14 @@ All notable changes to this project will be documented in this file.
 - Find nested aliases and follow sourced files
 - Add zsh and fish alias support
 
+### Miscellaneous Tasks
+
+- Add confirmed release recipe and bump to 0.3.0
+
+### Just
+
+- Add release command
+
 ## [0.2.0] - 2026-12-23
 
 ### Features
