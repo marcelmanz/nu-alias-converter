@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 - Find nested aliases and follow sourced files
 - Add zsh and fish alias support
 
+### Documentation
+
+- Split readme into docs directory
+
 ### Miscellaneous Tasks
 
 - Add confirmed release recipe and bump to 0.3.0
