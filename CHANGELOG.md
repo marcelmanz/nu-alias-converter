@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [unreleased]
+## [0.3.0] - 2026-12-24
 
 ### Features
 
@@ -21,6 +21,10 @@ All notable changes to this project will be documented in this file.
 ### Just
 
 - Add release command
+
+### Plan
+
+- Add session-changing alias and correctness planning docs
 
 ## [0.2.0] - 2026-12-23
 
