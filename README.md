@@ -38,11 +38,10 @@ Docs:
 - [docs/output.md][4]: what gets generated
 - [docs/aliasignore.md][5]: skip aliases
 - [docs/shells.md][6]: bash, zsh and fish support
-- [docs/release.md][7]: cutting a release
 
-Plans are in [plan/][8].
+Plans are in [plan/][7].
 
-License: see [LICENSE.md][9].
+License: see [LICENSE.md][8].
 
 [0]: docs/without-nix.md
 [1]: docs/nix.md
@@ -51,6 +50,5 @@ License: see [LICENSE.md][9].
 [4]: docs/output.md
 [5]: docs/aliasignore.md
 [6]: docs/shells.md
-[7]: docs/release.md
-[8]: https://github.com/marcelmanz/nu-alias-converter/tree/main/plan
-[9]: LICENSE.md
+[7]: https://github.com/marcelmanz/nu-alias-converter/tree/main/plan
+[8]: LICENSE.md
