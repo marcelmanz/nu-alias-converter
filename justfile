@@ -13,6 +13,9 @@ wtest:
 check:
     bacon
 
+completions:
+    UPDATE_COMPLETIONS=1 cargo test generated_files
+
 release version: (_check version) (_publish version)
 
 _check version:

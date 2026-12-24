@@ -13,5 +13,12 @@ Add this to `config.nu`, `$nu.config-path` prints where it is:
 source bash-aliases.nu
 ```
 
+For completions of `nuit` itself, run this once:
+
+```nushell
+mkdir $nu.user-autoload-dirs.0
+nuit completions nushell | save -f ($nu.user-autoload-dirs.0 | path join nuit.nu)
+```
+
 Don't edit the generated file, changes to it are overwritten. To leave aliases
 out, see [aliasignore.md](aliasignore.md).

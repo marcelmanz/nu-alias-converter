@@ -3,7 +3,10 @@ mod config;
 mod output;
 mod syntax_tree;
 
-use command::arguments::CliArgs;
+use command::{
+    arguments::CliArgs,
+    completions::{self, COMPLETIONS_USAGE},
+};
 use config::alias_ignore::{self, AliasIgnoreResult};
 use output::writer::process_and_write_aliases;
 use std::{
@@ -12,7 +15,30 @@ use std::{
 };
 use syntax_tree::process_file::process_path;
 
+fn exit_with_completions_usage() {
+    eprintln!("{COMPLETIONS_USAGE}");
+    std::process::exit(1);
+}
+
+fn print_completions(arguments: &[String]) {
+    match arguments {
+        [flag] if flag == "-h" || flag == "--help" => println!("{COMPLETIONS_USAGE}"),
+        [shell] => match completions::script(shell) {
+            Some(script) => print!("{script}"),
+            None => exit_with_completions_usage(),
+        },
+        _ => exit_with_completions_usage(),
+    }
+}
+
 fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = arguments.split_first() {
+        if command == "completions" {
+            return print_completions(rest);
+        }
+    }
+
     let args = CliArgs::new().unwrap_or_else(|e| {
         eprintln!("Error: {}", e);
         std::process::exit(1);

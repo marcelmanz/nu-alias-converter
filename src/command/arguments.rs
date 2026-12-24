@@ -1,5 +1,7 @@
 use std::sync::OnceLock;
 
+use super::flags::{help, Flag};
+
 pub struct CliArgs {
     pub file_path:   String,
     pub output_path: String,
@@ -46,46 +48,36 @@ impl CliArgs {
                 continue;
             };
 
-            let flag_value = match arg.as_ref() {
-                "--no-comments" | "-nc" => {
+            let flag_value = match Flag::find(&arg).map(|flag| flag.long) {
+                Some("--no-comments") => {
                     no_comments = true;
                     Some(arg.to_string())
                 }
-                "--debug" | "-d" => {
+                Some("--debug") => {
                     DEBUG_MODE_GLOBAL.get_or_init(|| true);
                     Some(arg.to_string())
                 }
-                "--output" | "-o" => {
+                Some("--output") => {
                     if let Some(value) = args.next() {
                         output_path = value;
                     } else {
-                        output_path = DEFAULT_OUTPUT_PATH.to_string();
+                        eprintln!("Error: {} needs a file path", arg);
+                        std::process::exit(1);
                     }
 
                     Some(arg.to_string())
                 }
-                "--version" | "-v" => {
+                Some("--version") => {
                     println!("v{}", env!("CARGO_PKG_VERSION"));
                     std::process::exit(0);
                 }
-                "--help" | "-h" => Some(arg.to_string()),
-                _ => {
-                    let chars = arg.chars().collect::<Vec<char>>();
-                    for (index, c) in chars.iter().enumerate() {
-                        if c == &'-' {
-                            println!("Invalid flag: {}", arg);
-                            println!("Use -h for help");
-                            std::process::exit(1);
-                        }
-                        let flag = format!("-{}", c);
-                        let value =
-                            arg.chars().skip(index + 1).collect::<String>();
-                        arguments.push(flag);
-                        arguments.push(value);
-                        break;
-                    }
-                    None
+                Some("--help") => Some(arg.to_string()),
+                _ if arg.starts_with('-') => {
+                    println!("Invalid flag: {}", arg);
+                    println!("Use -h for help");
+                    std::process::exit(1);
                 }
+                _ => None,
             };
 
             if let Some(flag_value) = flag_value {
@@ -102,34 +94,6 @@ impl CliArgs {
         }
     }
 
-    fn print_help() {
-        let program_name = std::env::args()
-            .next()
-            .unwrap_or_else(|| "nu-alias-converter".to_string());
-
-        println!("Nu Alias Converter");
-        println!("A tool that converts bash aliases to nushell without breaking your nu config.");
-        println!();
-        println!("Usage: {} [options] <bash-aliases-script>", program_name);
-        println!();
-        println!("Options:");
-        println!("  -nc, --no-comments  Do not include comments with the failed aliases in the output");
-        println!(
-            "  -d,  --debug        Print debug information during conversion"
-        );
-        println!("  -h,  --help         Display this help message and exit");
-        println!("  -o,  --output       Specify the output file path");
-        println!("  -v,  --version      Display the version of the program");
-        println!();
-        println!("Arguments:");
-        println!(
-            "  <file_path>         Path to the alias shell file to convert"
-        );
-        println!();
-        println!("Example:");
-        println!("  {} --no-comments ~/.bash_aliases", program_name);
-    }
-
     pub fn new() -> Result<Self, &'static str> {
         let gathered = Self::gather();
         let is_help_request = gathered
@@ -138,7 +102,7 @@ impl CliArgs {
             .any(|arg| arg == "--help" || arg == "-h");
 
         if is_help_request {
-            Self::print_help();
+            print!("{}", help());
             std::process::exit(0);
         }
 

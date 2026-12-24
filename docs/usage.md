@@ -33,4 +33,7 @@ Options:
 | `-h`, `--help`         | print the help                               |
 | `-v`, `--version`      | print the version                            |
 
+`nuit completions` prints the completion for bash, fish or Nushell. To convert a
+directory with that name, use `nuit ./completions`.
+
 To load the result in Nushell, see [nushell.md](nushell.md).

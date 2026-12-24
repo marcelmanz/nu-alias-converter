@@ -41,7 +41,7 @@ Docs:
 
 Plans are in [plan/][7].
 
-License: see [LICENSE.md][8].
+Licensed under [MIT][8] or [Apache-2.0][9], at your option.
 
 [0]: docs/without-nix.md
 [1]: docs/nix.md
@@ -51,4 +51,5 @@ License: see [LICENSE.md][8].
 [5]: docs/aliasignore.md
 [6]: docs/shells.md
 [7]: https://github.com/marcelmanz/nu-alias-converter/tree/main/plan
-[8]: LICENSE.md
+[8]: LICENSE-MIT
+[9]: LICENSE-APACHE
