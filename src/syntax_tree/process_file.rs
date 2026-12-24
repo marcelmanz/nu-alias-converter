@@ -78,8 +78,8 @@ fn collect_aliases(
     let should_debug = *DEBUG_MODE_GLOBAL.get().unwrap_or(&false);
 
     let read_result = fs::canonicalize(file_path)
-        .and_then(|canonical_path| Ok((fs::read_to_string(file_path)?, canonical_path)));
-    let (code, canonical_path) = match read_result {
+        .and_then(|canonical_path| Ok((fs::read(file_path)?, canonical_path)));
+    let (bytes, canonical_path) = match read_result {
         Ok(result) => result,
         Err(e) => {
             if should_debug {
@@ -88,6 +88,8 @@ fn collect_aliases(
             return;
         }
     };
+
+    let code = String::from_utf8_lossy(&bytes);
 
     if files_being_read.contains(&canonical_path) {
         return;
@@ -266,6 +268,19 @@ mod tests {
             
             let la_alias = aliases.iter().find(|a| a.name == "la").unwrap();
             assert_eq!(la_alias.content, "ls -A");
+        }
+
+        #[test]
+        fn keeps_aliases_of_files_with_invalid_utf8() {
+            let file_path =
+                env::temp_dir().join(format!("nuit-invalid-utf8-{}.sh", std::process::id()));
+            fs::write(&file_path, b"# caf\xe9\nalias gs='git status'\n").unwrap();
+            let aliases = process_path(file_path.clone());
+            fs::remove_file(&file_path).unwrap();
+
+            assert_eq!(aliases.len(), 1);
+            assert_eq!(aliases[0].name, "gs");
+            assert_eq!(aliases[0].content, "git status");
         }
 
         #[test]
